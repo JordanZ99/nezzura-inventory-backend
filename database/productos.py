@@ -260,15 +260,19 @@ def _crear_variaciones_y_lotes(
     variaciones_list: list[dict],
     tipo: str,
     tenant_id: str,
-) -> dict | None:
+) -> tuple[dict | None, list[dict]]:
     """
     Crea las variaciones del producto (aplica a cualquier tipo). Si la
     variación trae stock_inicial y el tipo es 'stock', crea el LOTE de esa
     variación (costo propio opcional; si no, el costo del producto).
 
-    Devuelve un dict de error si una variación duplicada causa rollback,
-    o None si todo salió bien.
+    Devuelve (error, creadas): error es un dict si una variación duplicada
+    causa rollback (None si todo salió bien) y creadas es la lista de
+    variaciones insertadas con su ID. El gestor necesita esos IDs para subir
+    la foto de cada variación JUSTO DESPUÉS del commit (la foto no viaja en
+    el alta: el endpoint de foto requiere una variación ya existente).
     """
+    creadas: list[dict] = []
     for v in variaciones_list:
         vnombre = (v.get("nombre") or "").strip()
         if not vnombre:
@@ -284,8 +288,9 @@ def _crear_variaciones_y_lotes(
                 (product_id, vnombre, vprecio, tenant_id, vtamano))
         except UniqueViolation:
             conn.rollback()
-            return {"ok": False, "tipo": "validacion",
-                    "mensaje": f"Ya existe una variación llamada '{vnombre}'"}
+            return ({"ok": False, "tipo": "validacion",
+                     "mensaje": f"Ya existe una variación llamada '{vnombre}'"}, [])
+        creadas.append({"id": r_var[0]["id"], "nombre": vnombre, "precio": vprecio, "tamano_cm": vtamano})
         vstock = v.get("stock_inicial")
         if tipo == "stock" and float(vstock or 0) > 0:
             vcosto = float(v.get("costo") or 0) or costo
@@ -302,7 +307,7 @@ def _crear_variaciones_y_lotes(
                 tenant_id, producto, "entrada", "restock", float(vstock),
                 id_lote=id_lote_var, conn=conn,
             )
-    return None
+    return (None, creadas)
 
 
 def _crear_receta_compuesto(
@@ -445,7 +450,7 @@ def crear_producto_completo(
             accion = "compuesto_creado"
 
         # 4. Variaciones (aplica a cualquier tipo)
-        error = _crear_variaciones_y_lotes(
+        error, variaciones_creadas = _crear_variaciones_y_lotes(
             conn, product_id=product_id, producto=producto, costo=costo,
             variaciones_list=variaciones_list, tipo=tipo, tenant_id=tenant_id,
         )
@@ -492,6 +497,10 @@ def crear_producto_completo(
             "producto": producto,
             "id": product_id,
             "variaciones_creadas": len(variaciones or []),
+            # IDs de las variaciones recién creadas (mismo orden que llegaron):
+            # el frontend las usa para subir la foto de cada una justo después
+            # del commit, con el endpoint existente de foto por variación.
+            "variaciones": variaciones_creadas,
             "recetas_creadas": len(recetas or []) if tipo == "compuesto" else 0,
         }
     except Exception as e:

@@ -71,12 +71,13 @@
     },
 
     "VariacionAlta": {
-      "description": "Variación incluida en el alta de un producto nuevo. Solo se usa en POST /inventario/productos.",
+      "description": "Variación incluida en el alta de un producto nuevo. Solo se usa en POST /inventario/productos. La foto NO viaja en el alta: la respuesta devuelve estas variaciones con su 'id' para subir cada foto después del commit vía POST /inventario/variaciones/{id}/foto.",
       "campos": {
         "nombre": { "type": "string", "required": true, "description": "Ej: 'Doble', 'S', 'Premium'" },
         "precio": { "type": "number", "default": 0 },
         "stock_inicial": { "type": ["number", "null"], "description": "Si se provee, se crea un lote propio para esta variación" },
-        "costo": { "type": ["number", "null"], "description": "Costo del lote de esta variación. Si null, usa el costo del producto base" }
+        "costo": { "type": ["number", "null"], "description": "Costo del lote de esta variación. Si null, usa el costo del producto base" },
+        "tamano_cm": { "type": ["number", "null"], "description": "Tamaño de la variación en cm (pill del catálogo, ej. peluches 30/40/50 cm)" }
       }
     },
 
