@@ -15,6 +15,15 @@ class ModoFondoEnum(str, Enum):
     repeat = "repeat"  # textura tileada
 
 
+class CanastaDestinoEnum(str, Enum):
+    """A dónde se dirige el checkout de la canasta (migración 083).
+    whatsapp: wa.me con el mensaje pre-armado (texto completo editable).
+    instagram: abre el DM del negocio — sin texto pre-cargado posible;
+    el frontend copia el mensaje al portapapeles como fallback."""
+    whatsapp = "whatsapp"
+    instagram = "instagram"
+
+
 class ActualizarCatalogo(BaseModel):
     activo: Optional[bool] = None
     tema: Optional[str] = None
@@ -54,6 +63,9 @@ class ActualizarCatalogo(BaseModel):
     # reglas bajo el bloque 'hero' del editor. Valores permitidos en
     # database/catalogo.py (_validar_hero_layout).
     hero_layout: Optional[dict] = None
+    # Canasta de compras del catálogo (migración 083)
+    canasta_activada: Optional[bool] = None
+    canasta_destino: Optional[CanastaDestinoEnum] = None
 
 
 class ActualizarPostConfig(BaseModel):

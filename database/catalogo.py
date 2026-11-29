@@ -22,6 +22,10 @@ from database.posts import _validar_color_texto_post as _validar_color_texto
 # frontend/src/lib/catalogo-fuentes.ts — claves nuevas = actualizar ambos lados.
 FUENTES_CATALOGO = ("serif", "sistema", "playfair", "cormorant", "poppins", "quicksand", "oswald", "baloo2")
 
+# Destinos del checkout de la canasta (migración 083). Coinciden con
+# CanastaDestinoEnum de schemas/catalogo.py.
+CANASTA_DESTINOS = ("whatsapp", "instagram")
+
 # SELECT compartido de la config del gestor: config del catálogo + logo y
 # contacto del negocio (tenants). Antes estaba duplicado literal en el GET.
 _SELECT_CONFIG_GESTION = (
@@ -30,6 +34,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
+    "       cc.canasta_activada, cc.canasta_destino, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -314,6 +319,18 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         asignaciones.append("hero_layout = COALESCE(hero_layout, '{}'::jsonb) || %s::jsonb")
         valores.append(json.dumps(layout))
 
+    # Canasta de compras (migración 083)
+    if campos.get("canasta_activada") is not None:
+        asignaciones.append("canasta_activada = %s")
+        valores.append(campos["canasta_activada"])
+    if campos.get("canasta_destino") is not None:
+        # Whitelist igual que fondo_modo: el Enum del schema ya limita, pero
+        # la capa de dominio es la última barrera (y documenta los válidos).
+        if campos["canasta_destino"] not in CANASTA_DESTINOS:
+            return {"ok": False, "status": 422, "mensaje": "Destino de la canasta no reconocido"}
+        asignaciones.append("canasta_destino = %s")
+        valores.append(campos["canasta_destino"])
+
     if not asignaciones:
         return {"ok": True, "mensaje": "Nada que actualizar"}
 
@@ -351,6 +368,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
+        "       cc.canasta_activada, cc.canasta_destino, "
         "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
@@ -560,6 +578,10 @@ def obtener_catalogo_publico(slug: str) -> dict:
             # Layout personalizable del hero (migración 049): dict parcial;
             # vacío = defaults (texto centro, logo y botón visibles, sin redes)
             "hero_layout": cfg.get("hero_layout") or {},
+            # Canasta de compras (migración 083): el público solo la ve si el
+            # tenant la activó; el destino decide el checkout (whatsapp/instagram)
+            "canasta_activada": bool(cfg.get("canasta_activada")),
+            "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
         },
         "productos": productos,
         "orden_categorias": mapa_orden,
@@ -621,6 +643,9 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         "hero_color": cfg.get("hero_color") or "",
         "hero_opacidad": int(cfg["hero_opacidad"]) if cfg.get("hero_opacidad") is not None else 40,
         "hero_layout": cfg.get("hero_layout") or {},
+        # Canasta de compras (migración 083): mismas reglas que el path vivo
+        "canasta_activada": bool(cfg.get("canasta_activada")),
+        "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
     }
     for k, v in extra.items():
         if k not in ("contacto", "orden_categorias", "publicado_en", "slug"):
