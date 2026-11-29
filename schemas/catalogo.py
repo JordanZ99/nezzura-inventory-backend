@@ -66,6 +66,9 @@ class ActualizarCatalogo(BaseModel):
     # Canasta de compras del catálogo (migración 083)
     canasta_activada: Optional[bool] = None
     canasta_destino: Optional[CanastaDestinoEnum] = None
+    # Apertura del mensaje del pedido (migración 084): vacío = saludo por
+    # defecto sin emoji con el título del catálogo.
+    canasta_mensaje: Optional[str] = None
 
 
 class ActualizarPostConfig(BaseModel):

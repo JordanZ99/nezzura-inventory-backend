@@ -34,7 +34,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -330,6 +330,14 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             return {"ok": False, "status": 422, "mensaje": "Destino de la canasta no reconocido"}
         asignaciones.append("canasta_destino = %s")
         valores.append(campos["canasta_destino"])
+    if campos.get("canasta_mensaje") is not None:
+        # Apertura del pedido (mig 084): texto libre corto. '' = volver al
+        # saludo por defecto del frontend.
+        mensaje = campos["canasta_mensaje"].strip()
+        if len(mensaje) > 300:
+            return {"ok": False, "status": 422, "mensaje": "El mensaje de la canasta no puede pasar de 300 caracteres"}
+        asignaciones.append("canasta_mensaje = %s")
+        valores.append(mensaje)
 
     if not asignaciones:
         return {"ok": True, "mensaje": "Nada que actualizar"}
@@ -368,7 +376,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, "
         "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
@@ -582,6 +590,8 @@ def obtener_catalogo_publico(slug: str) -> dict:
             # tenant la activó; el destino decide el checkout (whatsapp/instagram)
             "canasta_activada": bool(cfg.get("canasta_activada")),
             "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
+            # Apertura del pedido (mig 084): '' = el frontend usa su saludo default
+            "canasta_mensaje": cfg.get("canasta_mensaje") or "",
         },
         "productos": productos,
         "orden_categorias": mapa_orden,
@@ -646,6 +656,7 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         # Canasta de compras (migración 083): mismas reglas que el path vivo
         "canasta_activada": bool(cfg.get("canasta_activada")),
         "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
+        "canasta_mensaje": cfg.get("canasta_mensaje") or "",
     }
     for k, v in extra.items():
         if k not in ("contacto", "orden_categorias", "publicado_en", "slug"):
