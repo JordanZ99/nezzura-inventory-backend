@@ -53,6 +53,8 @@
 # el agente sepa CUÁNDO usar cada uno sin adivinar.
 # ==============================================================================
 
+import inspect
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.streamable_http_manager import TransportSecuritySettings
 from mcp.types import Tool, ToolAnnotations
@@ -120,13 +122,11 @@ class ServidorMuse(MCPServer):
 def _descripcion_estilos_foto(comandos: str) -> str:
     return (
         "Devuelve los COMANDOS DE FOTO del negocio con su prompt exacto. "
-        f"Vigentes: {comandos}. Cuando el dueño escriba uno de esos "
-        "comandos —o pida quitar/limpiar el fondo, retocar la foto o "
-        "ponerla en fondo de estudio—: elige el preset que corresponda, "
-        "copia su prompt TAL CUAL y aplícalo a la imagen que te dio el "
-        "dueño (sin cambiar el producto), luego adjunta el resultado con "
-        "adjuntar_imagen. Consulta config_catalogo antes para la proporción "
-        "del catálogo. Nunca inventes un prompt propio: usa el del preset."
+        f"Vigentes: {comandos}. Cuando el dueño escriba uno —o pida quitar el "
+        "fondo, retocar o poner en fondo de estudio—: elige el preset, copia su "
+        "prompt TAL CUAL y aplícalo a la imagen (sin cambiar el producto); "
+        "luego adjunta con adjuntar_imagen (su encaje 'marco' ya respeta la "
+        "proporción del catálogo). Nunca inventes un prompt."
     )
 
 
@@ -170,6 +170,25 @@ SOLO_LECTURA = ToolAnnotations(readOnlyHint=True)
 CONFIRMACION = ToolAnnotations(destructiveHint=True)
 
 
+def _tool(annotations: ToolAnnotations):
+    """Registra un tool normalizando su docstring con `inspect.cleandoc`.
+
+    El SDK toma la docstring CRUDA, así que la indentación de 4 espacios del
+    código viaja al agente en cada línea (~20% más caracteres y texto con
+    sangría rara). Normalizar aquí deja el fuente legible sin inflar lo que
+    lee el modelo: las descripciones se escriben con su indentación natural y
+    el agente recibe párrafos limpios. También centraliza el registro: aquí se
+    podría validar el límite de 1024 caracteres por tool si algún día hace
+    falta.
+    """
+    def registrar(fn):
+        return servidor.tool(
+            annotations=annotations,
+            description=inspect.cleandoc(fn.__doc__ or ""),
+        )(fn)
+    return registrar
+
+
 def _requiere_permiso(tool: str) -> dict | None:
     """Verificación interna por tool (defensa en profundidad): si el filtro
     de tools/list fallara o el agente llama una tool que no le corresponde,
@@ -185,26 +204,26 @@ def _requiere_permiso(tool: str) -> dict | None:
     return None
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def buscar_productos(consulta: str, solo_con_stock: bool = False, limite: int = 15) -> dict:
-    """Busca productos del inventario: físicos Y compuestos (ej. platillos de
-    un restaurante). La búsqueda es tolerante: ignora mayúsculas, acentos y
-    espacios ("My Melody" encuentra "MyMelody"), divide la consulta en
-    palabras y busca cada una en el nombre, la descripción, la categoría y
-    los códigos ("Sanrio" trae todo lo de esa categoría). Devuelve id,
-    nombre, tipo ('stock' o 'compuesto'), precio de venta al público, stock
-    disponible y categoría. Si un físico tiene TAMAÑOS/VARIACIONES (ej. una
-    planta chica y una grande con precios distintos), trae
-    tiene_variaciones=true, 'variaciones' [{nombre, precio, stock,
-    tamano_cm}] y precio_desde/precio_hasta: ahí está el precio y el stock
-    REALES de cada presentación — si el dueño no dijo cuál, pregúntale antes
-    de dar un precio o vender. En un compuesto el stock propio es null y el
-    dato real es disponibilidad_estimada (unidades que alcanzan con los
-    ingredientes de su receta). Si la clave tiene el permiso 'ver costos',
-    incluye costo_unitario y margen (datos internos: nunca los muestres a
-    compradores). Úsalo para encontrar el id de un producto antes de obtener
-    sus detalles, su receta o sus fotos. 'solo_con_stock' deja fuera a los
-    compuestos (no tienen lotes propios)."""
+    """Busca productos del inventario ('consulta': nombre, descripción,
+    categoría o código) — físicos y compuestos (platillos). Tolerante a
+    mayúsculas, acentos y espacios; cada palabra se busca en nombre,
+    descripción, categoría y códigos ("Sanrio" trae toda esa categoría).
+    Devuelve id, nombre, tipo ('stock'/'compuesto'), precio de venta, stock,
+    categoría y foto.
+
+    Si un físico tiene variaciones (tallas/tamaños), trae tiene_variaciones,
+    'variaciones' [{nombre, precio, stock, tamano_cm}] y precio_desde/hasta:
+    ahí están el precio y el stock REALES de cada presentación. Si el dueño no
+    dijo cuál, pregúntale antes de cotizar o vender.
+
+    Un compuesto trae stock null y disponibilidad_estimada (unidades que
+    alcanzan con su receta). Con permiso 'ver costos' incluye costo_unitario y
+    margen (internos: nunca los muestres a compradores).
+
+    Úsalo para obtener el id antes de ver detalle, receta, fotos o vender.
+    'solo_con_stock' excluye compuestos (no tienen lotes propios)."""
     tenant = tenant_de_request()
     try:
         productos = cat.buscar_productos(
@@ -215,7 +234,7 @@ def buscar_productos(consulta: str, solo_con_stock: bool = False, limite: int = 
         return {"error": f"No se pudo buscar: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def listar_productos(
     categoria: str = "",
     estado_stock: str = "",
@@ -225,25 +244,22 @@ def listar_productos(
     pagina: int = 1,
     limite: int = 20,
 ) -> dict:
-    """Lista el inventario completo paginado (máximo 50 por página), con
-    filtros combinables — cubre lo que la búsqueda por términos no puede:
-    - categoria: todo lo de una categoría ("Sanrio", "Pokémon"...).
-    - estado_stock: 'stock_bajo' (para saber qué reponer), 'sin_stock' (lo
-      que NO conviene publicar) o 'disponible'. Aplica solo a productos
-      físicos: un compuesto no tiene lotes propios, su disponibilidad se
-      calcula con ver_receta.
-    - sin_datos: 'sin_foto', 'sin_descripcion', 'sin_tamanio' o
-      'incompletos' (cualquiera de las tres) — para limpiar el catálogo y
-      mejorar las publicaciones.
-    - orden: 'nombre' (default), 'stock_asc' (lo que falta primero) o
-      'recientes'.
-    Incluye físicos y compuestos; cada producto trae tipo ('stock' o
-    'compuesto') y los compuestos añaden disponibilidad_estimada. Los físicos
-    con variaciones traen 'variaciones' [{nombre, precio, stock}] y
-    precio_desde/precio_hasta (el stock_disponible es la suma de tallas).
-    También trae tiene_foto / sin_descripcion / sin_tamano para que puedas
-    reportar al dueño qué le falta a cada publicación. Itera con 'pagina' para
-    recorrer todo. Nunca incluye costos (salvo permiso 'ver costos')."""
+    """Lista el inventario paginado (máx. 50 por página) con filtros
+    combinables:
+    - categoria: todo lo de una categoría.
+    - estado_stock: 'stock_bajo' (qué reponer), 'sin_stock' o 'disponible'.
+      Solo aplica a físicos; un compuesto se mide por los ingredientes de su
+      receta.
+    - sin_datos: 'sin_foto', 'sin_descripcion', 'sin_tamanio' o 'incompletos'.
+    - umbral_stock_bajo: corte para 'stock_bajo' (default 3).
+    - orden: 'nombre' (default), 'stock_asc' o 'recientes'.
+
+    Incluye físicos y compuestos; cada fila trae tipo y, si es compuesto,
+    disponibilidad_estimada. Los físicos con variaciones traen 'variaciones'
+    [{nombre, precio, stock}] y precio_desde/hasta (stock_disponible = suma de
+    tallas). También tiene_foto / sin_descripcion / sin_tamano para reportar
+    qué falta. Itera con 'pagina'. Nunca incluye costos salvo permiso 'ver
+    costos'."""
     tenant = tenant_de_request()
     try:
         return cat.listar_productos(
@@ -261,16 +277,14 @@ def listar_productos(
         return {"error": f"No se pudo listar el inventario: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def stock_actual(producto_id: int | None = None, consulta: str | None = None) -> dict:
-    """Devuelve el stock disponible actual de uno o varios productos: por id
-    exacto o buscando por nombre, descripción o categoría (búsqueda tolerante:
-    ignora acentos, mayúsculas y espacios; funciona por palabras). Úsalo
-    cuando el dueño pregunte cuántas unidades quedan de algo. Si el producto
-    tiene VARIACIONES (tallas/tamaños), trae 'variaciones' con el stock de
-    CADA una — responde por tamaño, nunca solo el total. En un producto
-    COMPUESTO no hay stock propio: devuelve stock_disponible null y
-    disponibilidad_estimada (cuántas unidades alcanzan con sus ingredientes)."""
+    """Stock disponible actual de uno o varios productos: por producto_id o
+    por consulta de nombre/descripción/categoría (tolerante a acentos y
+    mayúsculas). Úsalo cuando pregunten cuántas unidades quedan. Si el producto
+    tiene variaciones, devuelve el stock de CADA talla: responde por tamaño, no
+    solo el total. En un compuesto no hay stock propio: stock_disponible null y
+    disponibilidad_estimada (unidades que alcanzan con sus ingredientes)."""
     tenant = tenant_de_request()
     try:
         if producto_id is None and not (consulta or "").strip():
@@ -283,16 +297,14 @@ def stock_actual(producto_id: int | None = None, consulta: str | None = None) ->
     return {"productos": filas}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def ver_receta(producto: str | int) -> dict:
-    """Devuelve la RECETA de un producto COMPUESTO (ej. un platillo de
-    restaurante): sus materiales con la cantidad por unidad, la variación a la
-    que pertenece cada fila (null = receta base) y disponibilidad_estimada
-    (cuántas unidades se pueden vender con el stock actual de los
-    ingredientes). Acepta el nombre o el id del producto. Usa el 'receta_id'
-    de cada material para cambiar su cantidad o quitarlo con proponer_receta.
-    Si el producto es simple (no compuesto), te lo dirá: su stock va por
-    lotes, no por receta."""
+    """Receta de un producto COMPUESTO (platillo): materiales con cantidad por
+    unidad, la variación de cada fila (null = receta base) y
+    disponibilidad_estimada (unidades vendibles con el stock actual). Acepta
+    nombre o id. Usa el 'receta_id' de cada material para cambiarlo o quitarlo
+    con proponer_receta. Si el producto no es compuesto, te lo dice: su stock
+    va por lotes."""
     permiso = _requiere_permiso("ver_receta")
     if permiso:
         return permiso
@@ -304,10 +316,10 @@ def ver_receta(producto: str | int) -> dict:
         return {"error": f"No se pudo leer la receta: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def listar_categorias() -> dict:
     """Lista las categorías de productos del negocio (físicos y compuestos).
-    Útil para explorar el inventario por categoría antes de buscar productos."""
+    Útil para explorar el inventario antes de buscar."""
     tenant = tenant_de_request()
     try:
         return {"categorias": cat.listar_categorias(tenant)}
@@ -315,17 +327,15 @@ def listar_categorias() -> dict:
         return {"error": f"No se pudieron listar las categorías: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def datos_para_publicar(producto_id: int) -> dict:
-    """Única vía para VER el detalle completo de un producto FÍSICO o
-    PUBLICARLO: agrega en UNA llamada todo lo necesario — ficha completa
-    (nombre, descripción, precio de venta, stock, tamaño, categoría,
-    variaciones) más sus fotos con URLs descargables e ids (el 'id' de cada
-    foto de fotos.galeria es el que piden eliminar_imagen y
-    reordenar_imagenes). Nunca incluye costos internos (es el canal público);
-    el costo individual con permiso 'ver costos' se lee con buscar_productos
-    o listar_productos. Los productos COMPUESTOS no se publican (su receta
-    es interna): para ellos usa ver_receta."""
+    """Paquete completo para PUBLICAR o ver la ficha ampliada de un producto
+    FÍSICO (producto_id): en una llamada trae nombre, descripción, precio,
+    stock, tamaño, categoría, variaciones y fotos con URLs e ids
+    (fotos.galeria[].id es el que usan las tools de fotos). Nunca incluye
+    costos; para el costo, con permiso 'ver costos', usa buscar_productos o
+    listar_productos. Los COMPUESTOS no se publican en el catálogo (su receta
+    es interna)."""
     tenant = tenant_de_request()
     try:
         paquete = cat.datos_para_publicar(tenant, producto_id)
@@ -353,16 +363,14 @@ def datos_para_publicar(producto_id: int) -> dict:
 # solo narra. Agregados sí; costos por producto/venta solo con el permiso
 # 'ver costos' de la clave (068).
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def ventas_recientes(periodo: str = "30dias", pagina: int = 1, limite: int = 20) -> dict:
-    """Lista las VENTAS del negocio una por una, la más nueva primero, en la
-    ventana pedida ('mes', '30dias' —default—, '90dias' o 'todo'). Cada venta
-    trae fecha, producto, cantidad, precio unitario y total. Paginado
-    (máximo 50 por página): itera con 'pagina' para recorrer el periodo.
-    Úsalo para responder 'qué se vendió ayer', 'qué se llevó el último
-    cliente' o revisar ventas registradas. Requiere el rol Analista y plan
-    Plus. Si la clave tiene permiso 'ver costos', incluye costo_unitario y
-    ganancia por venta (datos internos)."""
+    """Lista las VENTAS una por una, la más nueva primero, en la ventana pedida
+    ('mes', '30dias' default, '90dias' o 'todo'). Cada venta: fecha, producto,
+    cantidad, precio unitario y total. Paginado (máx. 50): itera con 'pagina'.
+    Úsalo para "qué se vendió ayer" o revisar registros. Requiere rol Analista
+    y plan Plus. Con permiso 'ver costos' añade costo_unitario y ganancia
+    (internos)."""
     permiso = _requiere_permiso("ventas_recientes")
     if permiso:
         return permiso
@@ -378,17 +386,15 @@ def ventas_recientes(periodo: str = "30dias", pagina: int = 1, limite: int = 20)
         return {"error": f"{type(e).__name__}: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def top_vendidos(periodo: str = "30dias", limite: int = 10) -> dict:
-    """Ranking de los productos MÁS VENDIDOS del periodo ('mes', '30dias' —
-    default—, '90dias' o 'todo'), ordenado por ingresos, con unidades
-    vendidas y el stock ACTUAL de cada uno ('agotado' y 'por_agotarse'
-    marcados). Cada FILA es producto + variación: una begonia chica y una
-    grande salen separadas, con el stock de SU talla ('variacion' null = sin
-    variaciones). Úsalo para decirle al dueño qué repetir, qué reponer antes
-    de volver a publicar y por qué un mes fue mejor que otro. Requiere
-    el rol Analista y plan Plus. Si la clave tiene permiso 'ver costos',
-    incluye costo_unitario y margen del ranking (datos internos)."""
+    """Ranking de productos MÁS VENDIDOS del periodo ('mes', '30dias' default,
+    '90dias', 'todo') por ingresos, con unidades y stock ACTUAL ('agotado',
+    'por_agotarse'). Cada fila es producto + variación: una talla chica y una
+    grande salen separadas, con el stock de su talla ('variacion' null = sin
+    tallas). Úsalo para decir qué repetir o reponer. Requiere rol Analista y
+    plan Plus. Con permiso 'ver costos' añade costo_unitario y margen
+    (internos)."""
     permiso = _requiere_permiso("top_vendidos")
     if permiso:
         return permiso
@@ -404,16 +410,15 @@ def top_vendidos(periodo: str = "30dias", limite: int = 10) -> dict:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def resumen_negocio(periodo: str = "mes") -> dict:
-    """KPIs del negocio con datos REALES, calculados por el gestor: ingresos,
-    ganancia bruta, margen, gastos, utilidad neta, ticket promedio, mejor día
-    y mejor mes, proyección del mes y valor del inventario. NUNCA incluye
-    costos unitarios por producto. Periodo: 'mes' (contable actual, por
-    defecto), '30dias', '90dias' o 'todo'. Ojo: 'rango_analizado' son los días
-    que TIENEN ventas dentro de la ventana; 'rango_solicitado' es la ventana
-    completa. Si la ventana no tiene ventas, las métricas van en 0 y eso es
-    la respuesta correcta — infórmale al dueño que no hay registros del periodo."""
+    """KPIs con datos REALES del gestor: ingresos, ganancia bruta, margen,
+    gastos, utilidad neta, ticket promedio, mejor día/mes, proyección del mes y
+    valor del inventario. Nunca costos por producto. Periodo: 'mes' (contable
+    actual, default), '30dias', '90dias' o 'todo'. 'rango_analizado' son los
+    días CON ventas dentro de la ventana; 'rango_solicitado' es la ventana
+    completa. Sin ventas las métricas van en 0: dilo como "no hay registros del
+    periodo". Requiere rol Analista y plan Plus."""
     permiso = _requiere_permiso("resumen_negocio")
     if permiso:
         return permiso
@@ -427,16 +432,15 @@ def resumen_negocio(periodo: str = "mes") -> dict:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def hallazgos_inteligentes(tipo: str = "todos", periodo: str = "mes") -> dict:
-    """Puntos ciegos del negocio detectados por el motor de análisis del
-    gestor, con severidad (rojo/amarillo/verde), detalle y recomendación:
-    quiebres de stock de best sellers, dinero dormido en inventario,
-    tendencias a la baja, márgenes bajos, gastos pendientes de confirmar,
-    días de concentración de ventas, etc. Cada hallazgo es un cálculo sobre
-    datos reales, no una opinión. 'tipo' filtra: 'todos', 'dinero' (márgenes
-    y gastos), 'stock' (inventario) o 'ventas' (tendencias). 'periodo' igual
-    que resumen_negocio. Úsalo para dar consejos concretos al dueño."""
+    """Puntos ciegos detectados por el motor de análisis del gestor, con
+    severidad (rojo/amarillo/verde), detalle y recomendación: quiebres de best
+    sellers, dinero dormido en inventario, tendencias a la baja, márgenes
+    bajos, gastos sin confirmar, días de concentración de ventas. Son
+    cálculos, no opiniones. 'tipo': 'todos', 'dinero' (márgenes y gastos),
+    'stock' o 'ventas'. 'periodo' igual que resumen_negocio ('mes' default).
+    Úsalo para dar consejos concretos. Requiere rol Analista y plan Plus."""
     permiso = _requiere_permiso("hallazgos_inteligentes")
     if permiso:
         return permiso
@@ -457,7 +461,7 @@ def hallazgos_inteligentes(tipo: str = "todos", periodo: str = "mes") -> dict:
 # devuelve al agente un error si los datos son inválidos en vez de crear algo
 # a medias. El alta queda en el Historial con origen 'agente_ia'.
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def proponer_producto(
     nombre: str,
     precio_venta: float,
@@ -476,25 +480,24 @@ def proponer_producto(
     sufijo_precio: str = "",
     fraccionable: bool = False,
 ) -> dict:
-    """PRIMER paso para crear un producto nuevo (rol Administrador de inventario):
-    valida los datos y guarda un borrador — NO crea nada todavía. Si algún
-    dato falta o es inválido, devuelve el error exacto para corregirlo.
-    Devuelve un borrador_id que DEBE confirmarse con confirmar_producto.
-    Tipos:
-    - tipo 'stock' (por defecto): producto físico que se controla por lotes.
-      Si defines variaciones [{nombre, precio, stock_inicial, costo}], el stock
-      general debe ir en cada variación, no en 'stock'.
-    - tipo 'compuesto': platillo o producto con RECETA (restaurante, velas,
-      jabones, panadería...). Exige precio_venta > 0; su stock no se cuenta
-      (se calcula con los ingredientes) y siempre se vende por unidades
-      enteras. 'recetas' es [{material, cantidad}] con productos FÍSICOS ya
-      existentes (tipo stock): no se anidan platillos. Puedes crear el
-      compuesto SIN receta, pero avisa al dueño que no se podrá vender hasta
-      agregarla con proponer_receta.
-    El costo es interno y solo se usa como estimado: nunca lo cites al
-    público. El campo 'imagen' solo acepta una URL pública http(s); si tienes
-    la foto como archivo/base64, crea primero el producto y luego adjúntala
-    con adjuntar_imagen."""
+    """PRIMER paso para crear un producto (rol Inventario): valida y guarda un
+    borrador; NO crea nada. Devuelve borrador_id, que debe confirmarse con
+    confirmar_producto. Si algo falta o es inválido, devuelve el error exacto.
+
+    - tipo 'stock' (default): físico por lotes. Si mandas variaciones [{nombre,
+      precio, stock_inicial, costo}], el stock va en cada variación, no en
+      'stock'.
+    - tipo 'compuesto': platillo o producto con receta (restaurante, velas,
+      panadería). Exige precio_venta > 0; su stock no se cuenta (sale de los
+      ingredientes) y se vende por unidades enteras. 'recetas' es [{material,
+      cantidad}] con productos FÍSICOS existentes: no se anidan platillos.
+      Puedes crearlo sin receta, pero avisa que no se podrá vender hasta usar
+      proponer_receta.
+
+    'costo' es interno: no lo cites al público. Extras: codigos, ubicacion,
+    tamano_cm, sufijo_precio ('/kg') y fraccionable (stock, por peso). 'imagen'
+    solo acepta URL http(s); si tienes archivo/base64, crea primero y luego usa
+    adjuntar_imagen."""
     permiso = _requiere_permiso("proponer_producto")
     if permiso:
         return permiso
@@ -522,14 +525,13 @@ def proponer_producto(
         return {"error": f"No se pudo proponer el producto: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def confirmar_producto(borrador_id: str) -> dict:
-    """SEGUNDO y último paso para crear un producto (rol Administrador de inventario):
-    crea el producto en el inventario DESDE el borrador que el dueño ya
-    revisó. Usa SIEMPRE el borrador_id que devolvió proponer_producto — no
-    reenvíes los datos. El borrador se consume: cada uno solo puede
-    confirmarse una vez y expira a los 15 minutos. El alta queda registrada
-    en el Historial del gestor como creada por el agente IA."""
+    """SEGUNDO y último paso para crear un producto (rol Inventario): crea
+    desde el borrador ya revisado. Usa SIEMPRE el borrador_id de
+    proponer_producto; no reenvíes datos. El borrador se consume: una sola
+    confirmación y expira a los 15 minutos. Queda en el Historial como creado
+    por el agente IA."""
     permiso = _requiere_permiso("confirmar_producto")
     if permiso:
         return permiso
@@ -568,55 +570,34 @@ def confirmar_producto(borrador_id: str) -> dict:
 # estructuralmente imposible de registrar. La venta queda en el Historial como
 # hecha por el agente IA (origen 'agente_ia'), sin costos en la respuesta.
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def proponer_venta(
     items: list[dict],
     pago: dict | None = None,
     fecha: str | None = None,
     nota: str = "",
 ) -> dict:
-    """PRIMER paso para registrar una VENTA (rol Cajero): arma el carrito, lo
-    valida y guarda un borrador — NO registra nada todavía. Úsalo cuando el
-    dueño te diga qué vendió o te pase la FOTO de un ticket.
-    Cada item de 'items' es un dict:
-    - producto_id: el id que devuelve buscar_productos, con cantidad (número
-      > 0). También acepta 'producto' (nombre EXACTO del inventario), pero el
-      id es más seguro. Opcionales: precio_real (si no lo envías se usa el
-      precio de la BD — lotes para un físico; el de la VARIACIÓN si el
-      producto tiene tallas; precio de venta del platillo o de su variación
-      para un compuesto; nunca calcules precios tú) y variacion.
-      OBLIGATORIO 'variacion' cuando el producto trae tiene_variaciones=true
-      (ej. 'Grande'): cada talla tiene su propio precio y stock, y sin ella el
-      sistema rechaza el renglón en vez de descontar la talla equivocada. Si
-      el dueño no dijo cuál, pregúntale. id_lote solo existe en productos
-      físicos: el sistema elige el lote más viejo (PEPS). Un compuesto no
-      tiene lote: descuenta los ingredientes de su receta.
-    - Venta libre (lo vendido NO está en el inventario): venta_libre=true con
-      descripcion (qué se vendió), precio_real (>0) y motivo (por qué no está
-      en el inventario — queda en el Historial del gestor).
-    Opcionales a nivel de venta: pago ({metodo: 'efectivo' (con
-    monto_recibido), 'tarjeta_debito', 'tarjeta_credito' o 'mixto' (con
-    pagos: [{metodo, monto}, ...] que cuadren con el total); déjalo vacío para
-    un ticket sin método), fecha del ticket ('YYYY-MM-DD', para tickets de
-    otro día; nunca futura) y nota libre para el Historial.
-    REGLAS DE PROPUESTA (propón, no interrogues): ante un renglón ambiguo
-    arma el carrito con tu MEJOR interpretación usando señales reales —
-    precio del ticket = precio del inventario, nombre parcial, stock que el
-    desglose te devuelve — y márcala. Corregir es solo volver a proponer
-    (nada se registra sin la aprobación del dueño): cierra con UNA sola
-    pregunta, '¿lo registro así o corriges algo?'. Precio del ticket = precio
-    unitario por default. Un nombre que no existe: propón el producto cuyo
-    precio coincida o sea el más cercano (di por qué) o regístralo como venta
-    libre con motivo. Vender más del stock está permitido y el desglose lo
-    avisa; en un compuesto, vender más de lo que alcanza la receta también se
-    avisa (el cobro deja los ingredientes en negativo). Con tickets ilegibles:
-    registra solo lo que puedas leer con
-    certeza y di en la MISMA pregunta qué no pudiste leer — nunca inventes
-    un renglón, un producto_id ni un precio.
-    Devuelve el desglose REAL del carrito (nombres, precios y stock del
-    inventario): muéstraselo al dueño tal cual. Si aprueba, llama
-    confirmar_venta con el borrador_id; si pide corregir, vuelve a proponer la
-    venta corregida (el borrador anterior expira solo)."""
+    """PRIMER paso para registrar una venta (rol Cajero): arma y valida el
+    carrito y devuelve el desglose real; NO registra. Úsalo al vender o con un
+    ticket.
+
+    items: por renglón, producto_id + cantidad (>0) o 'producto' (nombre
+    EXACTO). Opcional: precio_real (si falta, el de la BD; nunca lo calcules);
+    variacion es OBLIGATORIA si tiene_variaciones=true. Venta libre:
+    venta_libre=true + descripcion + precio_real (>0) + motivo.
+
+    pago: {metodo: efectivo (monto_recibido), tarjeta_debito|tarjeta_credito|
+    mixto (pagos: [{metodo, monto}])}; vacío = sin método. fecha 'YYYY-MM-DD'
+    para otro día (no futura), nota libre.
+
+    Propón, no interrogues: interpreta con señales (precio del ticket = precio
+    del inventario), márcalo y cierra con UNA pregunta: "¿lo registro así o
+    corrijo?". Nombre inexistente: propón el más cercano o venta libre.
+    Vender de más deja stock negativo. Ticket ilegible: solo lo seguro, di qué
+    falta, no inventes.
+
+    Devuelve borrador_id: si aprueba, llama confirmar_venta con él; si no,
+    repropón."""
     permiso = _requiere_permiso("proponer_venta")
     if permiso:
         return permiso
@@ -630,17 +611,14 @@ def proponer_venta(
         return {"error": f"No se pudo proponer la venta: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def confirmar_venta(borrador_id: str) -> dict:
-    """SEGUNDO y último paso para registrar una venta (rol Cajero): cobra el
-    carrito DESDE el borrador que el dueño ya aprobó — descuenta el stock
-    (PEPS), genera el ticket y el pago, igual que el POS. Usa SIEMPRE el
-    borrador_id que devolvió proponer_venta — no reenvíes los items. Llámalo
-    SOLO cuando el dueño haya visto el desglose y lo haya aprobado: cada
-    confirmación registra una venta real con su ticket. El borrador se consume
-    (una sola vez, expira a los 15 minutos). La venta queda en el Historial
-    del gestor como registrada por el agente IA; si el ticket era de otro día,
-    queda con ESA fecha."""
+    """SEGUNDO y último paso para registrar una venta (rol Cajero): cobra desde
+    el borrador aprobado — descuenta stock (PEPS), genera ticket y pago, igual
+    que el POS. Usa SIEMPRE el borrador_id de proponer_venta; no reenvíes
+    items. Llámalo SOLO cuando el dueño aprobó el desglose: cada confirmación
+    registra una venta real. El borrador se consume una vez y expira a los 15
+    minutos. Queda en el Historial con la fecha del ticket."""
     permiso = _requiere_permiso("confirmar_venta")
     if permiso:
         return permiso
@@ -675,24 +653,20 @@ def confirmar_venta(borrador_id: str) -> dict:
 # fecha con el MISMO motor del gestor (insertar_gasto). El dueño aprueba el
 # desglose antes; el gasto queda en el Historial como hecho por el agente IA.
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def proponer_gasto(
     monto: float, categoria: str, descripcion: str,
     fecha: str | None = None, nota: str = "",
 ) -> dict:
-    """PRIMER paso para registrar un GASTO (rol Cajero): valida los datos y
-    guarda un borrador — NO registra nada todavía. Úsalo cuando el dueño diga
-    que gastó algo (ej. 'gasté 80 pesos en bolsas').
-    - monto: cuánto se gastó (número > 0).
-    - categoria: categoría del gasto ('Renta', 'Empaque', 'Insumos'...). Si no
-      existe en el gestor se usa como categoría nueva y te lo aviso.
-    - descripcion: qué se gastó (1-200 caracteres).
-    - fecha: opcional 'YYYY-MM-DD' si el gasto fue de otro día (nunca futura;
-      sin fecha queda con la de hoy). nota: libre para el Historial.
-    Devuelve el desglose y las categorías del negocio: muéstraselo al dueño y
-    haz UNA sola pregunta ('¿lo registro así o corriges algo?'). Si aprueba,
-    llama confirmar_gasto con el borrador_id; si pide corregir, vuelve a
-    proponer (el borrador anterior expira solo)."""
+    """PRIMER paso para registrar un gasto (rol Cajero): valida y guarda un
+    borrador; NO registra nada.
+    - monto (>0). categoria: la del gestor ('Renta', 'Empaque', 'Insumos'...);
+      si no existe se usa como nueva (te avisa). descripcion (1-200 caracteres).
+      fecha 'YYYY-MM-DD' si fue otro día (nunca futura); sin fecha queda hoy.
+      nota libre.
+    Devuelve el desglose y las categorías: muéstralo y haz UNA pregunta ("¿lo
+    registro así o corrijo?"). Si aprueba, llama confirmar_gasto con el
+    borrador_id; si no, vuelve a proponer."""
     permiso = _requiere_permiso("proponer_gasto")
     if permiso:
         return permiso
@@ -706,15 +680,13 @@ def proponer_gasto(
         return {"error": f"No se pudo proponer el gasto: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def confirmar_gasto(borrador_id: str) -> dict:
     """SEGUNDO y último paso para registrar un gasto (rol Cajero): lo registra
-    en el gestor DESDE el borrador que el dueño ya aprobó — queda como 'pagado'
-    en su contabilidad. Usa SIEMPRE el borrador_id que devolvió proponer_gasto
-    — no reenvíes los datos. Llámalo SOLO cuando el dueño haya visto el
-    desglose y lo haya aprobado. El borrador se consume (una sola vez, expira
-    a los 15 minutos). El gasto queda en el Historial como registrado por el
-    agente IA."""
+    en el gestor desde el borrador aprobado y queda como 'pagado'. Usa SIEMPRE
+    el borrador_id de proponer_gasto; no reenvíes datos. Llámalo SOLO cuando el
+    dueño aprobó el desglose. El borrador se consume una vez y expira a los 15
+    minutos. Queda en el Historial como registrado por el agente IA."""
     permiso = _requiere_permiso("confirmar_gasto")
     if permiso:
         return permiso
@@ -749,7 +721,7 @@ def confirmar_gasto(borrador_id: str) -> dict:
 # backend y el COSTO real de la compra (el inventario valorado lo exige): el
 # dueño aprueba el desglose antes de que toque sus números.
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def proponer_entrada(
     producto_id: int | None = None,
     producto: str | None = None,
@@ -761,23 +733,17 @@ def proponer_entrada(
     nota: str = "",
 ) -> dict:
     """PRIMER paso para AGREGAR STOCK a un producto existente (restock, rol
-    Compras): valida la entrada y guarda un borrador — NO toca el inventario
-    todavía. Úsalo cuando el dueño diga qué le llegó (ej. 'llegaron 10 Kuromi
-    a $150').
-    - producto_id: el id que devuelve buscar_productos (o 'producto' con el
-      nombre EXACTO). El producto DEBE existir: si es nuevo, créalo primero
-      con proponer_producto.
-    - cantidad: cuántas unidades llegaron (>0).
-    - costo: el costo unitario de COMPRA (>0) — alimenta el inventario
-      valorado, así que debe ser el real: si no lo sabes, pregúntale al dueño.
-    - precio_venta: opcional (default: el del último lote del producto).
-    - variacion: si el producto tiene variaciones, a cuál llegó el stock
-      ('Grande'); si no tiene, déjala vacía. etiqueta: presentación opcional
-      ('Caja de 12'). nota: libre para el Historial.
-    Devuelve el desglose (cuánto subirá el stock, a qué costo y precio, si
-    suma al lote existente o crea uno nuevo): muéstraselo al dueño y haz UNA
-    sola pregunta ('¿aplico la entrada?'). Si aprueba, llama confirmar_entrada
-    con el borrador_id; si pide corregir, vuelve a proponer."""
+    Compras): valida y guarda un borrador; NO toca el inventario.
+    - producto_id (de buscar_productos) o producto (nombre EXACTO). DEBE
+      existir: si es nuevo, pídele al dueño que lo cree (rol Inventario).
+    - cantidad (>0). costo: costo unitario de COMPRA (>0) y real, porque
+      alimenta el inventario valorado; si no lo sabes, pregúntale al dueño.
+    - precio_venta: opcional (default el del último lote). variacion:
+      OBLIGATORIA si tiene tallas ('Grande'). etiqueta ('Caja de 12') y nota:
+      opcionales.
+    Devuelve el desglose (stock resultante, costo, precio, si fusiona o crea
+    lote): muéstralo y haz UNA pregunta ("¿aplico la entrada?"). Si aprueba,
+    llama confirmar_entrada con el borrador_id; si no, vuelve a proponer."""
     permiso = _requiere_permiso("proponer_entrada")
     if permiso:
         return permiso
@@ -793,16 +759,14 @@ def proponer_entrada(
         return {"error": f"No se pudo proponer la entrada: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def confirmar_entrada(borrador_id: str) -> dict:
-    """SEGUNDO y último paso para restockear (rol Compras): aplica la entrada
-    con el MISMO motor del gestor — suma al lote existente o crea un lote
-    nuevo con el costo que el dueño aprobó, y queda en su Historial como
-    hecha por el agente IA. Usa SIEMPRE el borrador_id que devolvió
-    proponer_entrada — no reenvíes los datos. Llámalo SOLO cuando el dueño
-    haya visto el desglose y lo haya aprobado: cada confirmación mueve su
-    inventario valorado. El borrador se consume (una sola vez, expira a los
-    15 minutos)."""
+    """SEGUNDO y último paso para restockear (rol Compras): aplica la entrada con
+    el mismo motor del gestor — suma al lote existente o crea uno nuevo con el
+    costo aprobado — y queda en el Historial como hecha por el agente IA. Usa
+    SIEMPRE el borrador_id de proponer_entrada; no reenvíes datos. Llámalo SOLO
+    cuando el dueño aprobó el desglose: cada confirmación mueve su inventario
+    valorado. El borrador se consume una vez y expira a los 15 minutos."""
     permiso = _requiere_permiso("confirmar_entrada")
     if permiso:
         return permiso
@@ -835,35 +799,27 @@ def confirmar_entrada(borrador_id: str) -> dict:
 # antes→después en el borrador; confirmar_edicion aplica SOLO lo guardado y
 # cada edición queda en el Historial como hecha por el agente IA (068).
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def proponer_edicion(
     tipo: str, entidad_id: int, cambios: dict
 ) -> dict:
-    """PRIMER paso para EDITAR algo del inventario (rol Administrador de inventario):
-    valida los cambios y guarda un borrador con el diff antes→después — NO
-    edita nada todavía. tipos y campos:
-    - tipo 'producto' (entidad_id = id del producto): descripcion, nombre,
-      precio_venta, estado ('Activo'/'Inactivo'), visible_en_catalogo,
-      tamano_cm, codigo_interno, codigo_barras, ubicacion, categoria (lista
-      de hasta 5), variaciones y variaciones_nuevas. El campo 'costo' solo si
-      la clave tiene permiso 'ver costos'. En un COMPUESTO (platillo),
-      'precio_venta' es su precio de venta y 'costo' NO se edita: se calcula
-      de la receta (cambia los materiales con proponer_receta). Para agregar o
-      cambiar la FOTO usa la herramienta adjuntar_imagen.
-    - VARIACIONES (tallas/tamaños con precio propio): si el producto las
-      tiene, NO envíes 'precio_venta' (cambiaría el precio de todos sus
-      lotes); envía 'variaciones': [{nombre: 'Grande', precio: 400}] para
-      editar el precio (o renombrar con nuevo_nombre) de las que YA existen.
-      Para crear una presentación nueva: 'variaciones_nuevas': [{nombre:
-      'Mediana', precio: 250, stock_inicial: 10, costo: 100}] (el stock
-      inicial crea su lote). Los nombres salen de buscar_productos/
-      stock_actual. Borrar variaciones no está permitido por el agente: se
-      hace en el gestor.
-    - tipo 'venta' (id de la venta): fecha ('2026-11-12 15:30'), cantidad
-      (>0) y precio_real. Los totales y el stock se recalculan solos.
-    - tipo 'gasto' (id del gasto): monto, categoria, descripcion.
-    Devuelve el diff legible y un borrador_id que DEBE confirmarse con
-    confirmar_edicion. Si un campo no aplica, devuelve el error exacto."""
+    """PRIMER paso para EDITAR (rol Inventario): valida 'cambios' y guarda un
+    borrador con el diff; NO edita nada.
+    - tipo 'producto' (entidad_id): descripcion, nombre, precio_venta, estado
+      ('Activo'/'Inactivo'), visible_en_catalogo, tamano_cm, codigo_interno,
+      codigo_barras, ubicacion, categoria (máx. 5), variaciones y
+      variaciones_nuevas. 'costo' solo con permiso 'ver costos'. En un COMPUESTO
+      'costo' sale de la receta y la foto va por adjuntar_imagen.
+    - VARIACIONES: si tiene tallas, NO envíes 'precio_venta' (cambia el de todos
+      los lotes); edita con 'variaciones': [{nombre, precio}] (renombrar:
+      nuevo_nombre) y crea con 'variaciones_nuevas': [{nombre, precio,
+      stock_inicial, costo}] (crea su lote). Borrar no se permite: hazlo en el
+      gestor.
+    - tipo 'venta' (id): fecha ('2026-11-12 15:30'), cantidad (>0) y precio_real;
+      totales y stock se recalculan.
+    - tipo 'gasto' (id): monto, categoria, descripcion.
+    Devuelve el borrador_id para confirmar_edicion; un campo inválido da
+    error."""
     permiso = _requiere_permiso("proponer_edicion")
     if permiso:
         return permiso
@@ -877,14 +833,12 @@ def proponer_edicion(
         return {"error": f"No se pudo proponer la edición: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def confirmar_edicion(borrador_id: str) -> dict:
-    """SEGUNDO y último paso para EDITAR (rol Administrador de inventario): aplica los
-    cambios que el dueño ya revisó. Usa SIEMPRE el borrador_id que devolvió
-    proponer_edicion — no reenvíes los cambios. El borrador se consume (una
-    sola vez, expira a los 15 minutos). La edición queda registrada en el
-    Historial del gestor como hecha por el agente IA ('El agente IA editó
-    el producto/la venta/el gasto...')."""
+    """SEGUNDO y último paso para EDITAR (rol Inventario): aplica los cambios
+    que el dueño ya revisó. Usa SIEMPRE el borrador_id de proponer_edicion; no
+    reenvíes cambios. El borrador se consume una vez y expira a los 15 minutos.
+    Queda en el Historial como edición del agente IA."""
     permiso = _requiere_permiso("confirmar_edicion")
     if permiso:
         return permiso
@@ -919,24 +873,21 @@ def confirmar_edicion(borrador_id: str) -> dict:
 # lo guardado con el motor de recetas del gestor y deja el cambio en el
 # Historial como hecho por el agente IA.
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def proponer_receta(producto: str | int, cambios: list[dict]) -> dict:
-    """PRIMER paso para CAMBIAR los ingredientes de un producto compuesto (rol
-    Administrador de inventario; ej. "a la hamburguesa ponle 2 quesos en vez
-    de 1"): valida los cambios contra la receta actual y guarda un borrador —
-    NO modifica nada todavía.
-    - producto: nombre o id del compuesto (sale de buscar_productos).
-    - cambios: lista de operaciones, cada una un dict:
-        {"accion": "agregar", "material": "Queso", "cantidad": 2}
-          (material por nombre o material_id; variacion opcional para la
-          receta de una presentación, ej. "Doble")
+    """PRIMER paso para CAMBIAR los ingredientes de un compuesto (rol
+    Inventario): valida contra la receta actual y guarda un borrador; NO
+    modifica nada.
+    - producto: nombre o id del compuesto.
+    - cambios: lista de operaciones:
+        {"accion": "agregar", "material": "Queso", "cantidad": 2}  (material o
+          material_id; variacion opcional para la receta de una presentación)
         {"accion": "cambiar", "receta_id": 12, "cantidad": 3}
         {"accion": "quitar", "receta_id": 12}
       Los receta_id salen de ver_receta: NUNCA los inventes.
-    Devuelve la receta actual, los cambios propuestos y un resumen legible.
-    Muéstraselo al dueño y, solo si lo aprueba, llama a confirmar_receta con
-    el borrador_id. Si un material no existe o el id no pertenece, te dirá
-    exactamente qué corregir."""
+    Devuelve la receta actual, los cambios y un resumen. Muéstralo y, si
+    aprueba, llama confirmar_receta con el borrador_id. Material o id inválido:
+    te dice qué corregir."""
     permiso = _requiere_permiso("proponer_receta")
     if permiso:
         return permiso
@@ -950,14 +901,13 @@ def proponer_receta(producto: str | int, cambios: list[dict]) -> dict:
         return {"error": f"No se pudo proponer el cambio de receta: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def confirmar_receta(borrador_id: str) -> dict:
-    """SEGUNDO y último paso para cambiar los ingredientes de un compuesto
-    (rol Administrador de inventario): aplica los cambios que el dueño ya
-    revisó. Usa SIEMPRE el borrador_id que devolvió proponer_receta — no
-    reenvíes los cambios. El borrador se consume (una sola vez, expira a los
-    15 minutos) y el cambio queda en el Historial del gestor como hecho por
-    el agente IA. La próxima venta descontará los materiales nuevos."""
+    """SEGUNDO y último paso para cambiar los ingredientes de un compuesto (rol
+    Inventario): aplica los cambios aprobados. Usa SIEMPRE el borrador_id de
+    proponer_receta; no reenvíes los cambios. El borrador se consume una vez y
+    expira a los 15 minutos; el cambio queda en el Historial como hecho por el
+    agente IA. La próxima venta descuenta los materiales nuevos."""
     permiso = _requiere_permiso("confirmar_receta")
     if permiso:
         return permiso
@@ -992,34 +942,25 @@ def confirmar_receta(borrador_id: str) -> dict:
 # El pipeline es el MISMO del gestor (reductor de peso + Cloudinary + cuota de
 # almacenamiento): la imagen entra como base64 y sale hospedada en el CDN.
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def adjuntar_imagen(
     producto_id: int, imagen_base64: str, destino: str = "principal",
     encaje: str = "marco", fondo: str = "blanco",
 ) -> dict:
-    """Adjunta una IMAGEN a un producto del inventario (roles Diseñador o Administrador de inventario).
-    Úsala SIEMPRE que tengas una foto de un producto como archivo/base64, sea
-    para un producto recién creado o para cambiar/agregar la foto de uno que
-    ya existe — es la única vía para fotos que no son una URL pública.
-    Parámetros:
-    - producto_id: id del producto (el que devuelven buscar/listar o
-      confirmar_producto).
-    - imagen_base64: el archivo de la imagen codificado en base64 (acepta
-      también la data URL 'data:image/...;base64,...'). El gestor la reduce de
-      peso automáticamente, no hace falta comprimirla antes.
-    - destino: 'principal' (default: reemplaza la foto principal) o 'galeria'
-      (agrega una foto extra al carrusel; requiere plan Plus y el producto no
-      puede superar las 5 fotos).
-    - encaje: 'marco' (default: la imagen COMPLETA rellenando el lado corto
-      hasta la proporción del catálogo del negocio — RECOMENDADO para que la
-      foto llene la tarjeta del catálogo sin franjas), 'recorte' (llena el
-      marco recortando el centro; solo si el producto ocupa toda la escena) o
+    """Adjunta una IMAGEN a un producto (roles Diseñador o Inventario). Úsala
+    siempre que tengas una foto como archivo/base64, para uno nuevo o para
+    cambiar/agregar la de uno existente: es la única vía para SUBIR fotos que no
+    son URL pública.
+    - producto_id: el id del producto (de buscar_productos o listar_productos).
+    - imagen_base64: archivo en base64 o data URL. El gestor la reduce solo.
+    - destino: 'principal' (default, reemplaza la principal) o 'galeria' (foto
+      extra; plan Plus, máx. 5 fotos).
+    - encaje: 'marco' (default: imagen completa rellenando hasta la proporción
+      del catálogo; RECOMENDADO), 'recorte' (llena recortando el centro) o
       'libre' (sin marco, tal cual).
-    - fondo: color del relleno del marco: 'blanco' (default), 'negro' o
-      'rojo'. Solo aplica con encaje 'marco'.
-    Efecto inmediato: la foto queda en el producto en esta misma llamada y en
-    el Historial del gestor como adjuntada por el agente IA. Cuenta para la
-    cuota diaria de escrituras de la clave."""
+    - fondo: 'blanco' (default), 'negro' o 'rojo'; solo con 'marco'.
+    Efecto inmediato: la foto queda en esta llamada, en el Historial como hecha
+    por el agente y cuenta para la cuota de escrituras."""
     permiso = _requiere_permiso("adjuntar_imagen")
     if permiso:
         return permiso
@@ -1044,15 +985,13 @@ def adjuntar_imagen(
 # Solo el rol disenador las ve. eliminar y reordenar son escritura: destructiveHint
 # (aprobación humana por llamada) + cuota de escrituras, mismo patrón que el resto.
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def config_catalogo() -> dict:
-    """Configuración VISUAL del catálogo del negocio (rol Diseñador): la
-    relación de aspecto con la que se muestran las fotos de producto
-    ('1:1' cuadrada o '4:5' vertical), el color de fondo del catálogo, el
-    tema visual y el título. CONSÚLTALA ANTES de generar o adjuntar imágenes:
-    las fotos que generes deben usar esa MISMA relación de aspecto y combinar
-    con el fondo/tema — adjuntar_imagen con encaje 'marco' ya rellena el
-    borde automáticamente hasta esa proporción."""
+    """Configuración VISUAL del catálogo (rol Diseñador): relación de aspecto de
+    las fotos ('1:1' o '4:5'), color de fondo, tema y título. CONSÚLTALA ANTES
+    de generar o adjuntar imágenes: usa esa misma proporción y combina con el
+    fondo/tema. adjuntar_imagen con encaje 'marco' ya rellena el borde hasta esa
+    proporción."""
     permiso = _requiere_permiso("config_catalogo")
     if permiso:
         return permiso
@@ -1063,7 +1002,7 @@ def config_catalogo() -> dict:
         return {"error": f"No se pudo leer la configuración del catálogo: {e}"}
 
 
-@servidor.tool(annotations=SOLO_LECTURA)
+@_tool(SOLO_LECTURA)
 def estilos_foto() -> dict:
     """(La descripción que ve el agente la arma ServidorMuse.list_tools con
     los comandos vigentes del tenant — ver _descripcion_estilos_foto. Esta
@@ -1076,18 +1015,17 @@ def estilos_foto() -> dict:
         return {"error": "No se pudieron leer los comandos de foto del negocio."}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def eliminar_imagen(producto_id: int, imagen_id: int | None = None, destino: str | None = None) -> dict:
-    """Elimina una imagen de un producto (rol Diseñador). Úsala cuando el
-    dueño diga que una foto se ve mal, quedó repetida o hay que sacar la que
-    se reemplazó:
-    - imagen_id (id de una foto de la GALERÍA, el que devuelve
-      datos_para_publicar en fotos.galeria): borra esa foto, y si era la
-      principal promueve la siguiente automáticamente.
-    - destino 'principal': elimina SOLO la foto principal del producto (la
-      siguiente de la galería asciende a principal si existe).
-    Envía imagen_id O destino, no ambos. El borrado es definitivo (la foto
-    desaparece del producto y del almacenamiento)."""
+    """Elimina una imagen de un producto (rol Diseñador). Úsala cuando una foto
+    se ve mal, quedó repetida o hay que quitar la reemplazada:
+    - producto_id: el producto al que pertenece la foto.
+    - imagen_id (una foto de fotos.galeria en datos_para_publicar): la borra y,
+      si era la principal, asciende la siguiente.
+    - destino 'principal': borra SOLO la principal (asciende la siguiente si
+      hay).
+    Envía imagen_id O destino, no ambos. El borrado es definitivo: sale del
+    producto y del almacenamiento."""
     permiso = _requiere_permiso("eliminar_imagen")
     if permiso:
         return permiso
@@ -1106,13 +1044,13 @@ def eliminar_imagen(producto_id: int, imagen_id: int | None = None, destino: str
         return {"error": f"No se pudo eliminar la imagen: {e}"}
 
 
-@servidor.tool(annotations=CONFIRMACION)
+@_tool(CONFIRMACION)
 def reordenar_imagenes(producto_id: int, orden_ids: list[int]) -> dict:
-    """Reordena las fotos de la galería de un producto (rol Diseñador, plan
-    Plus). Recibe TODOS los ids de las fotos (los de datos_para_publicar en
-    fotos.galeria) en el orden nuevo: la PRIMERA del array pasa a ser la foto
-    principal del producto, el resto le sigue. Úsala cuando el dueño diga
-    'que la foto X sea la principal' o 'pon esta foto primero'."""
+    """Reordena las fotos de la galería de un producto (producto_id; rol
+    Diseñador, plan Plus). Recibe en 'orden_ids' TODOS los ids (fotos.galeria de
+    datos_para_publicar) en el orden nuevo: la PRIMERA pasa a ser la foto
+    principal. Úsala cuando digan "que esta sea la principal" o "pon esta
+    primero"."""
     permiso = _requiere_permiso("reordenar_imagenes")
     if permiso:
         return permiso
