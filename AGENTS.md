@@ -17,7 +17,7 @@ schemas/            Modelos Pydantic (validación de entrada/salida)
 routers/            Solo HTTP: rutas, parámetros y Depends()
 database/           SQL con psycopg2 y lógica de negocio (sin ORM)
 muse/               Conector MCP: server.py (tools), roles.py (roles/briefs), auth.py
-migrations/         SQL incremental numerado (hoy 082); lo ejecuta conexion.py
+migrations/         SQL incremental numerado (hoy 085); lo ejecuta conexion.py
 contracts/          Fuente de verdad de campos por entidad (.contract.json)
 docs/historico/     Registros de fases ya cerradas (no son estado actual)
 tests/e2e/          Suite end-to-end del conector MCP

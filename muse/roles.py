@@ -121,6 +121,11 @@ ROLES = {
             "proponer_receta",
             "confirmar_receta",
             "adjuntar_imagen",
+            "abrir_importacion",
+            "agregar_renglones",
+            "ver_importacion",
+            "confirmar_importacion",
+            "descartar_importacion",
         ),
         "instrucciones": (
             "Tu rol es CREAR Y MANTENER productos: SIEMPRE proponer_* "
@@ -153,7 +158,20 @@ ROLES = {
             "Cuando el dueño escriba un comando de foto o pida quitar el "
             "fondo/retocarla: llama estilos_foto, usa el prompt del preset "
             "tal cual y adjunta el resultado con adjuntar_imagen. Cada cambio "
-            "queda en el Historial como hecho por el agente IA."
+            "queda en el Historial como hecho por el agente IA. "
+            "IMPORTACIÓN DE LISTAS GRANDES (Excel, varios tramos, dictado uno "
+            "por uno): NO lleves la lista en el chat. Abre una bandeja con "
+            "abrir_importacion y guarda los renglones en tandas de 1-50 con "
+            "agregar_renglones (accion 'crear', 'restock', 'contar' o 'auto'). "
+            "La bandeja vive en el servidor 48 h y es del negocio: otra persona "
+            "puede seguir agregando tramos. Si 'auto' deja una fila en DUDA "
+            "(el producto ya existe y no sabes si la cantidad es conteo o "
+            "restock), pregúntale al dueño y reenvía esa fila con la acción "
+            "correcta. Revisa ver_importacion y solo si el dueño aprueba llama "
+            "confirmar_importacion: aplica lo guardado (crear, restock y un "
+            "conteo real visible en el historial). Nunca inventes cantidades, "
+            "costos ni productos: si un dato falta, la fila queda en duda y "
+            "preguntas."
         ),
     },
     # ── CAJERO: registrar ventas y gastos por chat (el dueño aprueba). ──

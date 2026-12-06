@@ -14,9 +14,10 @@
 #   "publicador"  → catálogo para publicar en redes/Marketplace (4 tools).
 #   "analista"    → + análisis del negocio con datos REALES (6 tools, plan Plus).
 #   "disenador"   → fotos: adjuntar/encajar/eliminar/reordenar y ver la config
-#                   del catálogo (7 tools).
+#                   del catálogo (8 tools).
 #   "inventario"  → + crear y editar productos (y la RECETA de los compuestos)
-#                   con patrón borrador→confirmar (13 tools).
+#                   con patrón borrador→confirmar y BANDEJA DE IMPORTACIÓN
+#                   para listas grandes (18 tools).
 #   "cajero"      → registrar ventas y gastos por chat (proponer_venta →
 #                   confirmar_venta, proponer_gasto → confirmar_gasto; 5
 #                   tools). El dueño aprueba el desglose antes de que se
@@ -68,6 +69,7 @@ from database import mcp_estilos
 from database import mcp_gastos
 from database import mcp_compras
 from database import mcp_imagenes
+from database import mcp_importaciones
 from database import mcp_recetas
 from database import mcp_ventas
 from database.mcp_claves import contar_escritura
@@ -792,6 +794,131 @@ def confirmar_entrada(borrador_id: str) -> dict:
             )
         }
     return mcp_compras.confirmar_entrada(tenant, datos)
+
+
+# ── Rol Inventario: BANDEJA DE IMPORTACIÓN de listas grandes ──────────────────
+# El agente no lleva la lista en el contexto (alucina/pierde tramos): la
+# guarda en la bandeja del tenant y solo maneja el importacion_id. Abrir y
+# agregar NO tocan el inventario; confirmar aplica SOLO lo guardado.
+
+@_tool(SOLO_LECTURA)
+def abrir_importacion(nota: str = "") -> dict:
+    """Abre (o reutiliza) una BANDEJA DE IMPORTACIÓN del inventario (rol
+    Inventario): el lugar sólido donde guardar la lista que te pasan (Excel,
+    varios tramos, dictado uno por uno). NO toca el inventario. Devuelve
+    importacion_id. Vive 48 h y es del NEGOCIO: otra persona con el mismo rol
+    puede seguir agregando renglones. Úsala cuando el dueño entregue una lista
+    grande o diga 'vamos a cargar el inventario'. Si ya hay una abierta, la
+    reutiliza."""
+    permiso = _requiere_permiso("abrir_importacion")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_importaciones.abrir_importacion(tenant, clave_de_request(), nota)
+    except Exception as e:
+        print(f"[MCP] abrir_importacion fallo: {type(e).__name__}: {e}")
+        return {"error": f"No se pudo abrir la importación: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def agregar_renglones(importacion_id: str, renglones: list[dict]) -> dict:
+    """Agrega o actualiza renglones en la bandeja (rol Inventario). Envía
+    tandas de 1 a 50 (no la lista entera si es grande). Cada renglón:
+    {nombre, accion, tipo, cantidad, costo, precio_venta, categoria,
+    descripcion, unidad, variacion, etiqueta, recetas}.
+
+    - accion 'crear' = producto nuevo; 'restock' = suma stock a uno existente;
+      'contar' = fija lo contado físicamente; 'auto' (default) = si no existe
+      lo crea y si existe queda en DUDA para que preguntes si es conteo o
+      restock.
+    - tipo 'stock' (insumo) o 'compuesto' (platillo; recetas [{material,
+      cantidad}]).
+    - cantidad: stock inicial (crear), cuánto llegó (restock) o lo contado
+      (contar). costo: costo unitario real (obligatorio en restock).
+
+    Es idempotente por nombre: repetir una tanda actualiza el renglón, no lo
+    duplica. Devuelve estado por fila: listo, duda (pregunta al dueño) o error
+    (corrige SOLO esa fila). Nada se aplica hasta confirmar_importacion."""
+    permiso = _requiere_permiso("agregar_renglones")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_importaciones.agregar_renglones(
+            tenant, clave_de_request(), importacion_id, renglones or [],
+            con_costos=ver_costos_de_request(),
+        )
+    except Exception as e:
+        print(f"[MCP] agregar_renglones fallo: {type(e).__name__}: {e}")
+        return {"error": f"No se pudieron agregar los renglones: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def ver_importacion(importacion_id: str) -> dict:
+    """Muestra el ACUMULADO de la bandeja (rol Inventario): cuántos renglones
+    están listos, en duda o con error, el stock actual y qué pasará al
+    confirmar (crear, restock +X o conteo con su diferencia). Úsala antes de
+    confirmar y para retomar una importación después de un corte. Revalida
+    contra el stock vivo, así que muestra lo que se aplicará AHORA. Si hay
+    dudas, pregúntale al dueño y reenvía solo esas filas con
+    agregar_renglones."""
+    permiso = _requiere_permiso("ver_importacion")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_importaciones.ver_importacion(
+            tenant, importacion_id, con_costos=ver_costos_de_request()
+        )
+    except Exception as e:
+        print(f"[MCP] ver_importacion fallo: {type(e).__name__}: {e}")
+        return {"error": f"No se pudo ver la importación: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_importacion(importacion_id: str, estricto: bool = True) -> dict:
+    """Aplica la importación (rol Inventario) DESDE LO GUARDADO en la bandeja:
+    no reenvíes la lista. Crea productos nuevos, suma restocks con lotes
+    (PEPS) y, si hay conteos, abre un conteo REAL parcial visible en el
+    historial del gestor y lo cierra con sus resoluciones (merma / entrada /
+    ajuste).
+
+    - estricto=true (default): si queda alguna fila en duda o error, NO aplica
+      nada y devuelve los pendientes.
+    - estricto=false: aplica solo las filas resueltas y reporta las omitidas.
+
+    Los renglones ya aplicados no se repiten: reintentar solo continúa. Llámala
+    SOLO cuando el dueño apruebe el preview de ver_importacion. Consume una
+    escritura de la cuota diaria por importación aplicada."""
+    permiso = _requiere_permiso("confirmar_importacion")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_importaciones.confirmar_importacion(
+            tenant, clave_de_request(), importacion_id,
+            estricto=bool(estricto), con_costos=ver_costos_de_request(),
+        )
+    except Exception as e:
+        print(f"[MCP] confirmar_importacion fallo: {type(e).__name__}: {e}")
+        return {"error": f"No se pudo confirmar la importación: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def descartar_importacion(importacion_id: str) -> dict:
+    """Descarta la bandeja (rol Inventario) SIN tocar el inventario. Úsala si
+    el dueño cancela la carga o si la lista estaba mal. Una importación ya
+    confirmada no se puede descartar."""
+    permiso = _requiere_permiso("descartar_importacion")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_importaciones.descartar_importacion(tenant, importacion_id)
+    except Exception as e:
+        print(f"[MCP] descartar_importacion fallo: {type(e).__name__}: {e}")
+        return {"error": f"No se pudo descartar la importación: {e}"}
 
 
 # ── Nivel 3: EDICIONES (mismo patrón borrador → confirmar) ───────────────────

@@ -87,7 +87,9 @@ def agregar_lote(
     tipo_producto: str = "stock",
     costo_servicio: float | None = None,
     precio_servicio: float | None = None,
-    variacion: str = ""
+    variacion: str = "",
+    referencia_id: str | None = None,
+    concepto: str | None = None,
 ) -> dict:
     """
     Crea producto si no existe, luego inserta un lote nuevo
@@ -211,6 +213,7 @@ def agregar_lote(
         registrar_movimiento_inventario(
             tenant_id, producto, "entrada", "restock", stock,
             id_lote=existente[0]["id_lote"], conn=None,
+            referencia_id=referencia_id or None, concepto=concepto,
         )
         return {"accion": "stock_sumado", "producto": producto, "cantidad": stock}
     else:
@@ -224,6 +227,7 @@ def agregar_lote(
         registrar_movimiento_inventario(
             tenant_id, producto, "entrada", "restock", stock,
             id_lote=id_lote, conn=None,
+            referencia_id=referencia_id or None, concepto=concepto,
         )
         return {"accion": "lote_creado", "producto": producto, "id_lote": id_lote}
 

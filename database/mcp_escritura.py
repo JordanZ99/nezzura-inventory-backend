@@ -11,9 +11,10 @@
 #     crea con su receta en la MISMA transacción; su stock no se cuenta.
 #   - Cada creación queda en registro_actividad con detalle.origen =
 #     'agente_ia': el Historial del gestor muestra qué hizo el agente.
-#   - validar_datos_producto NO acepta campos que el dueño controla a nivel
-#     negocio (visible_en_catalogo, etiqueta): el agente crea el producto o
-#     platillo; lo fino se ajusta desde el gestor.
+#   - validar_datos_producto SÍ acepta visible_en_catalogo (lo usa la
+#     importación masiva: un insumo de restaurante NO debe salir al catálogo
+#     público). La etiqueta sigue fuera: el agente crea el producto o platillo;
+#     lo fino se ajusta desde el gestor.
 # ==============================================================================
 
 from database import mcp_borradores
@@ -215,6 +216,12 @@ def validar_datos_producto(datos: dict) -> dict:
     if datos.get("tamano_cm") not in (None, ""):
         tamano_cm = _num(datos.get("tamano_cm"), "tamano_cm")
 
+    # Visibilidad: None = "no lo especificó" (crear_producto_completo aplica
+    # su default). La importación manda False para los insumos y True para los
+    # platillos; el gestor sigue pudiendo cambiarlo después.
+    visible = datos.get("visible_en_catalogo")
+    visible = bool(visible) if visible is not None else None
+
     return {
         "tipo_producto": tipo,
         "nombre": nombre,
@@ -232,6 +239,7 @@ def validar_datos_producto(datos: dict) -> dict:
         "tamano_cm": tamano_cm,
         "variaciones": limpias_var,
         "recetas": recetas,
+        "visible_en_catalogo": visible,
     }
 
 
@@ -340,6 +348,7 @@ def confirmar(tenant_id: str, datos: dict) -> dict:
             precio_servicio=datos["precio_venta"] if es_compuesto else None,
             variaciones=datos["variaciones"] or None,
             recetas=datos["recetas"] if es_compuesto else None,
+            visible_en_catalogo=datos.get("visible_en_catalogo"),
             origen="agente_ia",
         )
     except Exception as e:

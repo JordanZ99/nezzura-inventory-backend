@@ -502,9 +502,12 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             await sesion.initialize()
             herramientas = await sesion.list_tools()
             nombres = {t.name for t in herramientas.tools}
-            verificar("nivel 3 (inventario+disenador): 17 herramientas", len(nombres) == 17
+            verificar("nivel 3 (inventario+disenador): 22 herramientas", len(nombres) == 22
                       and {"proponer_producto", "confirmar_producto",
-                           "proponer_edicion", "confirmar_edicion"} <= nombres, str(nombres))
+                           "proponer_edicion", "confirmar_edicion",
+                           "abrir_importacion", "agregar_renglones",
+                           "ver_importacion", "confirmar_importacion",
+                           "descartar_importacion"} <= nombres, str(nombres))
             confirmar = next(t for t in herramientas.tools if t.name == "confirmar_producto")
             verificar("confirmar_producto es destructiveHint",
                       bool(confirmar.annotations and confirmar.annotations.destructive_hint))
@@ -811,8 +814,10 @@ async def prueba_compuestos():
         async with ClientSession(leer, escribir) as s:
             await s.initialize()
             nombres = {t.name for t in (await s.list_tools()).tools}
-            verificar("rol inventario: ve recetas y creacion",
-                      {"proponer_producto", "proponer_receta", "ver_receta", "confirmar_edicion"} <= nombres,
+            verificar("rol inventario: ve recetas, creacion e importacion",
+                      {"proponer_producto", "proponer_receta", "ver_receta", "confirmar_edicion",
+                       "abrir_importacion", "agregar_renglones", "ver_importacion",
+                       "confirmar_importacion", "descartar_importacion"} <= nombres,
                       str(nombres))
 
             # ── Crear compuesto CON receta (borrador → confirmar) ──
@@ -956,6 +961,149 @@ async def prueba_compuestos():
                              "cantidad": 0.3, "variacion": "Triple"}]})
             verificar("variación inexistente en receta: error con opciones",
                       "error" in r and "Triple" in r["error"], json.dumps(r))
+
+            # ── Bandeja de importación (migración 085) ──────────────────────
+            # El agente NO lleva la lista en el contexto: la guarda por tandas
+            # y solo aplica con confirmar_importacion. Aquí se prueba el ciclo
+            # completo: crear + auto→duda + restock + conteo real.
+            # Se usan productos que NINGÚN test posterior cuenta: tocar Pan
+            # Bola/Queso rompería las aserciones de stock de la fase cajero.
+            sin_foto_antes = float(q(
+                "SELECT COALESCE(SUM(l.Stock_Lote), 0) AS s FROM lotes l "
+                "JOIN productos p ON p.id = l.producto_id "
+                "WHERE p.Producto = 'Producto Sin Foto' AND l.tenant_id = %s AND l.Estado = 'Activo'",
+                (TENANT_A,))[0]["s"])
+            mymelody_antes = float(q(
+                "SELECT COALESCE(SUM(l.Stock_Lote), 0) AS s FROM lotes l "
+                "JOIN productos p ON p.id = l.producto_id "
+                "WHERE p.Producto = 'MyMelody Strawberry' AND l.tenant_id = %s AND l.Estado = 'Activo'",
+                (TENANT_A,))[0]["s"])
+
+            r = await llamar(s, "abrir_importacion", {"nota": "Carga de prueba e2e"})
+            imp = r.get("importacion_id", "")
+            verificar("import: abrir bandeja", r.get("ok") is True and bool(imp),
+                      json.dumps(r)[:250])
+            r2 = await llamar(s, "abrir_importacion", {})
+            verificar("import: abrir reutiliza la bandeja del negocio",
+                      r2.get("importacion_id") == imp and r2.get("reutilizada") is True,
+                      json.dumps(r2)[:250])
+
+            r = await llamar(s, "agregar_renglones", {
+                "importacion_id": imp,
+                "renglones": [
+                    {"nombre": "Harina de Fuerza", "accion": "crear",
+                     "cantidad": 10, "costo": 25},
+                    # 'auto' con producto existente: no adivina, deja la duda.
+                    {"nombre": "Producto Sin Foto", "cantidad": 5},
+                ]})
+            por_nombre = {x["nombre"]: x for x in r.get("renglones") or []}
+            verificar("import: crear queda listo y auto(existente) en duda",
+                      por_nombre.get("Harina de Fuerza", {}).get("estado") == "listo"
+                      and por_nombre.get("Producto Sin Foto", {}).get("estado") == "duda"
+                      and por_nombre.get("Producto Sin Foto", {}).get("accion") == "auto",
+                      json.dumps(r)[:400])
+            verificar("import: insumo nuevo nace OCULTO del catálogo",
+                      por_nombre.get("Harina de Fuerza", {}).get("visible_en_catalogo") is False,
+                      json.dumps(por_nombre.get("Harina de Fuerza"))[:250])
+            verificar("import: sin permiso ver_costos el costo no viaja",
+                      "costo" not in por_nombre.get("Harina de Fuerza", {}),
+                      json.dumps(por_nombre.get("Harina de Fuerza"))[:250])
+
+            r = await llamar(s, "confirmar_importacion", {"importacion_id": imp})
+            verificar("import estricto: NO aplica nada si hay dudas",
+                      r.get("ok") is False and r.get("tipo") == "pendientes",
+                      json.dumps(r)[:300])
+            sin_crear = q("SELECT COUNT(*) AS c FROM productos "
+                          "WHERE tenant_id = %s AND Producto = 'Harina de Fuerza'", (TENANT_A,))
+            verificar("import estricto: el inventario quedó intacto",
+                      sin_crear[0]["c"] == 0, json.dumps(sin_crear))
+
+            r = await llamar(s, "agregar_renglones", {
+                "importacion_id": imp,
+                "renglones": [
+                    {"nombre": "Producto Sin Foto", "accion": "restock",
+                     "cantidad": 4, "costo": 5},
+                    {"nombre": "MyMelody Strawberry", "accion": "contar",
+                     "cantidad": mymelody_antes},
+                ]})
+            por_nombre = {x["nombre"]: x for x in r.get("renglones") or []}
+            verificar("import: repetir el nombre ACTUALIZA la fila (no duplica)",
+                      r.get("actualizados") == 1 and
+                      por_nombre.get("Producto Sin Foto", {}).get("accion") == "restock"
+                      and por_nombre.get("Producto Sin Foto", {}).get("estado") == "listo",
+                      json.dumps(r)[:400])
+
+            r = await llamar(s, "ver_importacion", {"importacion_id": imp})
+            verificar("import: preview listo para confirmar",
+                      r.get("puede_confirmar") is True and r.get("resumen", {}).get("total") == 3,
+                      json.dumps(r.get("resumen"))[:250])
+
+            r = await llamar(s, "confirmar_importacion", {"importacion_id": imp})
+            resumen_imp = r.get("resumen") or {}
+            verificar("import: confirmar aplica TODO y cierra la sesión",
+                      r.get("ok") is True and r.get("estado") == "confirmada"
+                      and resumen_imp.get("creados") == 1
+                      and resumen_imp.get("restockeados") == 1
+                      and resumen_imp.get("contados") == 1
+                      and bool(r.get("conteo_id")), json.dumps(r)[:400])
+
+            nuevo = q("SELECT visible_en_catalogo AS v, tipo_producto AS t FROM productos "
+                      "WHERE tenant_id = %s AND Producto = 'Harina de Fuerza'", (TENANT_A,))
+            verificar("import: insumo creado oculto y como stock",
+                      nuevo and nuevo[0]["v"] is False and nuevo[0]["t"] == "stock",
+                      json.dumps(nuevo, default=str))
+            harina_lotes = q("SELECT COALESCE(SUM(Stock_Lote), 0) AS s FROM lotes l "
+                             "JOIN productos p ON p.id = l.producto_id "
+                             "WHERE p.Producto = 'Harina de Fuerza' AND l.tenant_id = %s", (TENANT_A,))
+            verificar("import: stock inicial del insumo (10)",
+                      float(harina_lotes[0]["s"]) == 10, json.dumps(harina_lotes, default=str))
+
+            sin_foto_despues = float(q(
+                "SELECT COALESCE(SUM(l.Stock_Lote), 0) AS s FROM lotes l "
+                "JOIN productos p ON p.id = l.producto_id "
+                "WHERE p.Producto = 'Producto Sin Foto' AND l.tenant_id = %s AND l.Estado = 'Activo'",
+                (TENANT_A,))[0]["s"])
+            verificar("import: restock suma exactamente 4 al stock",
+                      sin_foto_despues == sin_foto_antes + 4,
+                      f"{sin_foto_antes} -> {sin_foto_despues}")
+            mov = q("SELECT tipo, origen, cantidad, concepto FROM inventario_movimientos "
+                    "WHERE tenant_id = %s AND referencia_id = %s", (TENANT_A, imp))
+            verificar("import: el restock deja rastro en el ledger con la importación",
+                      len(mov) == 1 and mov[0]["origen"] == "restock"
+                      and float(mov[0]["cantidad"]) == 4, json.dumps(mov, default=str))
+
+            conteo = q("SELECT id, estado, resumen FROM conteos WHERE tenant_id = %s "
+                       "AND id = %s::uuid", (TENANT_A, r.get("conteo_id")))
+            verificar("import: el conteo es REAL y quedó cerrado en el historial",
+                      conteo and conteo[0]["estado"] == "cerrado", json.dumps(conteo, default=str))
+            c_items = q("SELECT producto, contado, resolucion FROM conteo_items "
+                        "WHERE conteo_id = %s::uuid", (r.get("conteo_id"),))
+            verificar("import: el conteo registra el cuadrado del peluche",
+                      len(c_items) == 1 and c_items[0]["producto"] == "MyMelody Strawberry"
+                      and float(c_items[0]["contado"]) == mymelody_antes
+                      and c_items[0]["resolucion"] == "cuadrado",
+                      json.dumps(c_items, default=str))
+
+            r = await llamar(s, "confirmar_importacion", {"importacion_id": imp})
+            verificar("import: reintentar confirmar no duplica (ya confirmada)",
+                      r.get("ok") is True and r.get("ya_confirmada") is True,
+                      json.dumps(r)[:250])
+            r = await llamar(s, "agregar_renglones", {
+                "importacion_id": imp,
+                "renglones": [{"nombre": "Otra Cosa", "accion": "crear"}]})
+            verificar("import: una confirmada no acepta renglones", "error" in r,
+                      json.dumps(r)[:250])
+
+            r = await llamar(s, "abrir_importacion", {})
+            imp2 = r.get("importacion_id", "")
+            verificar("import: tras confirmar, abrir crea una bandeja nueva",
+                      bool(imp2) and imp2 != imp, json.dumps(r)[:250])
+            r = await llamar(s, "descartar_importacion", {"importacion_id": imp2})
+            verificar("import: descartar no toca el inventario",
+                      r.get("ok") is True, json.dumps(r)[:250])
+            r = await llamar(s, "ver_importacion", {"importacion_id": imp2})
+            verificar("import: la bandeja descartada queda marcada como tal",
+                      r.get("estado") == "descartada", json.dumps(r)[:250])
 
     async with streamable_http_client(f"{BASE}/mcp",
                                       http_client=httpx2.AsyncClient(headers={"X-API-Key": CLAVE_CAJ}, timeout=30)) as (leer, escribir):
