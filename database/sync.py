@@ -590,8 +590,12 @@ def bajar_delta(tenant_id: str, desde) -> dict:
             config = dict(config) if config else None
 
             # Categorías por producto (pivot) solo para los productos que van.
+            # OJO: psycopg2/RealDictCursor entrega los identificadores no
+            # citados tal como los reporta PostgreSQL, es decir en minúsculas
+            # ("producto"), aunque la columna se llame Producto. Pedirla con
+            # mayúscula lanzaba KeyError y tumbaba TODA la bajada (500).
             if productos:
-                nombres = [p["Producto"] for p in productos]
+                nombres = [p["producto"] for p in productos]
                 cur.execute(
                     """
                     SELECT p.Producto AS producto, COALESCE(
@@ -607,7 +611,7 @@ def bajar_delta(tenant_id: str, desde) -> dict:
                 )
                 por_producto = {f["producto"]: f["categorias"] for f in cur.fetchall()}
                 for p in productos:
-                    p["categoria"] = por_producto.get(p["Producto"]) or ["General"]
+                    p["categoria"] = por_producto.get(p["producto"]) or ["General"]
     finally:
         release_conn(conn)
 
