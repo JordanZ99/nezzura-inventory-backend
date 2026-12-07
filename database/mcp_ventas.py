@@ -16,7 +16,7 @@
 from database import mcp_analisis
 from database.analitica import _ACTIVO
 from database.conexion import query
-from database.helpers import ventana_ts_de_rango
+from database.helpers import ventana_ts_de_rango, zona_tenant
 from database.imagenes import _get_tenant_plan
 
 _TOPE_PAGINA = 50
@@ -99,12 +99,16 @@ def ventas_recientes(
         tuple(params + [limite, (pagina - 1) * limite]),
     )
 
+    # La fecha viaja al agente en la zona del negocio: el dueño lee "vendido
+    # hoy a las 20:30" con SU hora, no la del servidor UTC.
+    zona = zona_tenant(tenant_id)
     ventas = []
     for f in filas:
+        ts = f.get("fecha_ts")
         item = {
             "id": f["id"],
             "ticket": f.get("n_ticket"),
-            "fecha": f.get("fecha_ts").isoformat() if f.get("fecha_ts") else f.get("fecha_texto"),
+            "fecha": ts.astimezone(zona).isoformat() if ts else f.get("fecha_texto"),
             "producto": f.get("producto"),
             "variacion": f.get("variacion") or None,
             "cantidad": _stock(f.get("cantidad")),
