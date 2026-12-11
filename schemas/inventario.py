@@ -144,10 +144,6 @@ class ActualizarPerfil(BaseModel):
     moratorios: Optional[dict] = None
 
 
-class ActualizarPostOverride(BaseModel):
-    post_override: Optional[dict] = None
-
-
 class ReordenarImagenes(BaseModel):
     ids: list[int] = Field(..., description="Array de IDs de imágenes en el nuevo orden")
 

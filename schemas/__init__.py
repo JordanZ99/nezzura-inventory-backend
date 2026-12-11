@@ -40,7 +40,6 @@ from .gastos_programados import (
 from .catalogo import (
     TemplateEnum,
     ActualizarCatalogo,
-    ActualizarPostConfig,
 )
 from .terminales import (
     NuevaTerminal,

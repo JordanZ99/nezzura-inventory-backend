@@ -38,7 +38,6 @@ from database.recetas import (
     eliminar_material_receta,
 )
 from database.tenants import leer_config_perfil, actualizar_config_perfil
-from database.posts import guardar_post_override as guardar_post_override_dominio
 from database.movimientos import get_movimientos
 from database import conteos
 from schemas.inventario import (
@@ -56,7 +55,6 @@ from schemas.inventario import (
     NuevoMaterialReceta,
     ActualizarMaterialReceta,
     ActualizarPerfil,
-    ActualizarPostOverride,
     ReordenarImagenes,
     ReordenarCategorias,
     GuardarCapturasConteo,
@@ -338,35 +336,6 @@ def reordenar_categorias_endpoint(data: ReordenarCategorias, tenant_id: str = De
     return reordenar_categorias(
         tenant_id, [{"id": fila.id, "orden": fila.orden} for fila in data.ordenes]
     )
-
-
-# =============================================================================
-# ── POSTS AUTOMÁTICOS (Fase 1): override de la tarjeta por producto ──────────
-# Un producto sin override (post_override NULL) usa los defaults del negocio
-# (tabla post_config). El override solo existe para la foto rebelde que lo pida.
-# La validación y el SQL viven en database/posts.py.
-# =============================================================================
-
-
-@router.patch("/{producto}/post_override")
-def guardar_post_override(producto: str, data: ActualizarPostOverride, tenant_id: str = Depends(get_tenant_id)):
-    """
-    Guarda (o quita) el override de la tarjeta de post de un producto.
-
-    - post_override = {template?, color?, font?, posicion?, mostrar?} → se guarda
-      tal cual (las claves ausentes se heredan de los defaults del negocio).
-    - post_override = null → se quita el override: el producto vuelve a usar
-      los defaults del negocio.
-
-    Valida los valores contra las listas permitidas (422 si son inválidos).
-    """
-    resultado = guardar_post_override_dominio(producto, data.post_override, tenant_id)
-    if not resultado.get("ok"):
-        raise HTTPException(
-            status_code=resultado.get("status", 422),
-            detail=resultado.get("mensaje", "Override inválido"),
-        )
-    return resultado
 
 
 # =============================================================================

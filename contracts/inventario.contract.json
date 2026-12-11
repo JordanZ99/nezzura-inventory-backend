@@ -26,7 +26,6 @@
         "precio_servicio": { "type": ["number", "null"] },
         "visible_en_catalogo": { "type": ["boolean", "null"] },
         "estado": { "type": "string", "enum": ["activo", "inactivo"], "default": "activo" },
-        "post_override": { "type": ["object", "null"], "description": "Override de tarjeta de post automático por producto. null = usa defaults del negocio" },
         "created_at": { "type": "string", "format": "date-time" }
       },
       "campos_escritura_POST": {

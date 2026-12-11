@@ -69,12 +69,3 @@ class ActualizarCatalogo(BaseModel):
     # Apertura del mensaje del pedido (migración 084): vacío = saludo por
     # defecto sin emoji con el título del catálogo.
     canasta_mensaje: Optional[str] = None
-
-
-class ActualizarPostConfig(BaseModel):
-    template_default: Optional[str] = None
-    font: Optional[str] = None
-    posicion: Optional[str] = None
-    mostrar: Optional[dict] = None
-    color_primario: Optional[str] = None
-    color_secundario: Optional[str] = None

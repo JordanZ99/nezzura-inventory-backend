@@ -84,7 +84,7 @@ _TABLAS_DATOS = {
     "producto_variaciones", "producto_imagenes", "producto_recetas",
     "catalogo_config", "catalogo_publicado", "mesas", "terminales",
     "dispositivos_licencia", "mcp_api_keys", "cuotas_clientes", "etiquetas",
-    "cliente_etiqueta", "post_config", "gastos_programados",
+    "cliente_etiqueta", "gastos_programados",
 }
 
 _TABLAS_HISTORIAL = {

@@ -12,11 +12,26 @@
 # ==============================================================================
 
 import json
+import re
 from urllib.parse import urlparse
 
 from database.conexion import query, execute
 from database.helpers import _obtener_categorias_subquery
-from database.posts import _validar_color_texto_post as _validar_color_texto
+
+# Color personalizable (fondo, hero, elementos): hex #RRGGBB o '' = automático.
+# Este validador vivía en database/posts.py (Posts Automáticos, ya eliminado);
+# el catálogo lo sigue necesitando para fondo_color y hero_color.
+RE_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _validar_color_texto(valor, campo: str) -> str | None:
+    """
+    Valida un color de la config: hex #RRGGBB o '' (automático).
+    Devuelve el mensaje de error, o None si el valor es válido.
+    """
+    if not isinstance(valor, str) or not (valor == "" or RE_HEX_COLOR.match(valor)):
+        return f"{campo} debe ser un color hex (#RRGGBB) o una cadena vacía para usar el color por defecto"
+    return None
 
 # Claves de fuente display del catálogo (migración 044). Coinciden con
 # frontend/src/lib/catalogo-fuentes.ts — claves nuevas = actualizar ambos lados.

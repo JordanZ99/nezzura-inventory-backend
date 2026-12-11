@@ -13,7 +13,7 @@ Cada archivo `.contract.json` documenta exactamente qué campos existen, su tipo
 | [gastos.contract.json](./gastos.contract.json) | Gastos directos, Categorías de Gasto y Gastos Programados |
 | [cobros.contract.json](./cobros.contract.json) | Cobros del giro 'servicios': Cuotas mensuales, Cobros (extras) y Abonos |
 | [actividad.contract.json](./actividad.contract.json) | Historial completo (migración 062): registro de actividad NO-stock — ediciones de producto, CRM y cobros |
-| [catalogo_terminales_turnos.contract.json](./catalogo_terminales_turnos.contract.json) | Catálogo público, Posts automáticos, Terminales bancarias y Turnos de caja |
+| [catalogo_terminales_turnos.contract.json](./catalogo_terminales_turnos.contract.json) | Catálogo público, Terminales bancarias y Turnos de caja |
 | [ordenes.contract.json](./ordenes.contract.json) | Órdenes/tickets de venta y su ciclo de vida |
 | [planes_clientes.contract.json](./planes_clientes.contract.json) | Planes de suscripción y clientes del giro 'servicios' |
 
