@@ -24,6 +24,11 @@
 #                   auditoría). El dueño aprueba cada desglose.
 #   "compras"     → restock: entradas de inventario vía lotes con el costo
 #                   real, ver_entrada/anular_entrada, deshacer y auditoría.
+#   "mesero"      → P1 restaurante: mesas, comandas (con variación/notas/venta
+#                   libre), editar/quitar renglón, pedir cuenta/regresar,
+#                   cobrar mesa con terminal y turno, cancelar comanda.
+#   Cajero además maneja turnos/arqueo y terminales; Inventario maneja conteos
+#   físicos/mermas y la configuración del catálogo/carta.
 #
 # P0 agente-gerente (migración 089): confirmar_* guarda un RECIBO de 24 h
 # (reintentar el mismo borrador devuelve el mismo resultado, sin duplicar);
@@ -70,14 +75,17 @@ from database import actividad as actividad_db
 from database import mcp_analisis
 from database import mcp_anulaciones
 from database import mcp_borradores
+from database import mcp_caja
 from database import mcp_catalogo as cat
 from database import mcp_cobro
+from database import mcp_conteos
 from database import mcp_escritura
 from database import mcp_estilos
 from database import mcp_gastos
 from database import mcp_compras
 from database import mcp_imagenes
 from database import mcp_importaciones
+from database import mcp_mesas
 from database import mcp_recetas
 from database import mcp_ventas
 from database.mcp_claves import contar_correccion, contar_escritura
@@ -262,6 +270,51 @@ def _sin_cuota(mensaje: str, codigo: str) -> dict:
     return {"error": mensaje, "codigo": codigo}
 
 
+def _confirmar_con_borrador(borrador_id: str, reproponer: str, cuota: str, funcion) -> dict:
+    """Wrapper común de confirmaciones P1 (comanda, cobro de mesa, cierre de
+    turno/conteo, terminal, catálogo): reclamo atómico + recibos + cuota."""
+    ctx, error = _reclamar_confirmacion(borrador_id, reproponer)
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if cuota == "correccion":
+        if not contar_correccion(clave):
+            mcp_borradores.liberar_borrador(tenant, clave, token)
+            return _sin_cuota(
+                "Límite diario de correcciones alcanzado para esta clave. "
+                "El dueño puede ajustar los límites en Ajustes → Negocio → Conectar mi IA.",
+                "CUOTA_CORRECCIONES")
+    else:
+        if not contar_escritura(clave):
+            mcp_borradores.liberar_borrador(tenant, clave, token)
+            return _sin_cuota(
+                "Límite diario de escrituras alcanzado para esta clave. "
+                "El dueño puede ajustar los límites en Ajustes → Negocio → Conectar mi IA.",
+                "CUOTA_ESCRITURAS")
+    try:
+        resultado = funcion(tenant, clave, datos)
+    except Exception as e:
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo aplicar la operación: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
+
+
+def _cuota_directa(clave: int, cuota: str) -> dict | None:
+    if cuota == "correccion":
+        if not contar_correccion(clave):
+            return _sin_cuota(
+                "Límite diario de correcciones alcanzado para esta clave. "
+                "El dueño puede ajustar los límites en Ajustes → Negocio → Conectar mi IA.",
+                "CUOTA_CORRECCIONES")
+    else:
+        if not contar_escritura(clave):
+            return _sin_cuota(
+                "Límite diario de escrituras alcanzado para esta clave. "
+                "El dueño puede ajustar los límites en Ajustes → Negocio → Conectar mi IA.",
+                "CUOTA_ESCRITURAS")
+    return None
+
+
 @_tool(SOLO_LECTURA)
 def buscar_productos(consulta: str, solo_con_stock: bool = False, limite: int = 15) -> dict:
     """Busca productos del inventario ('consulta': nombre, descripción,
@@ -426,16 +479,17 @@ def ventas_recientes(
     periodo: str = "30dias", pagina: int = 1, limite: int = 20,
     texto: str = "", desde: str = "", hasta: str = "",
     monto_min: float | None = None, monto_max: float | None = None,
-    incluir_anuladas: bool = False,
+    incluir_anuladas: bool = False, mesa: str = "",
 ) -> dict:
     """Lista y BUSCA las VENTAS una por una, la más nueva primero, en la
     ventana pedida ('mes', '30dias' default, '90dias' o 'todo'). Cada venta:
-    id, ticket, fecha, producto, cantidad, precio unitario y total. Filtros
-    opcionales: texto (producto, descripción, categoría o ticket), desde/hasta
-    ('YYYY-MM-DD', día del negocio inclusivo) y monto_min/monto_max sobre el
-    total. Con incluir_anuladas=true también devuelve los renglones anulados
-    con su estado. Paginado (máx. 50). Requiere rol Analista; con permiso 'ver
-    costos' añade costo_unitario y ganancia (internos)."""
+    id, ticket, fecha, producto, cantidad, precio unitario y total; si nació
+    de una mesa incluye mesa/mesa_id. Filtros opcionales: texto (producto,
+    descripción, categoría o ticket), desde/hasta ('YYYY-MM-DD', día del
+    negocio inclusivo), monto_min/monto_max sobre el total y mesa (nombre de
+    la mesa). Con incluir_anuladas=true también devuelve los renglones
+    anulados con su estado. Paginado (máx. 50). Requiere rol Analista; con
+    permiso 'ver costos' añade costo_unitario y ganancia (internos)."""
     permiso = _requiere_permiso("ventas_recientes")
     if permiso:
         return permiso
@@ -445,6 +499,7 @@ def ventas_recientes(
             tenant, periodo, pagina, limite, con_costos=ver_costos_de_request(),
             texto=texto, desde=desde, hasta=hasta, monto_min=monto_min,
             monto_max=monto_max, incluir_anuladas=bool(incluir_anuladas),
+            mesa=mesa,
         )
     except ValueError as e:
         return {"error": str(e)}
@@ -647,8 +702,10 @@ def proponer_venta(
     real; con permiso ver_costos se muestra en el desglose).
 
     pago: {metodo: efectivo (monto_recibido), tarjeta_debito|tarjeta_credito|
-    mixto (pagos: [{metodo, monto}])}; vacío = sin método. fecha 'YYYY-MM-DD'
-    para otro día (no futura), nota libre.
+    mixto (pagos: [{metodo, monto, terminal_id?, referencia?}])}; con
+    terminal_id (de listar_terminales) se calcula la comisión bancaria igual
+    que el POS. vacío = sin método. fecha 'YYYY-MM-DD' para otro día (no
+    futura), nota libre.
 
     Propón, no interrogues: interpreta con señales (precio del ticket = precio
     del inventario), márcalo y cierra con UNA pregunta: "¿lo registro así o
@@ -1392,6 +1449,545 @@ def listar_auditoria(
         return {"error": f"No se pudo leer la auditoría: {e}"}
 
 
+# ── P1 restaurante: mesas/comandas, caja (turnos/terminales), conteos y carta ─
+
+@_tool(SOLO_LECTURA)
+def listar_mesas() -> dict:
+    """Parrilla completa de mesas del restaurante (rol Mesero, Cajero o
+    Analista): cada mesa con id, nombre, capacidad, estado ('Libre', 'Ocupada',
+    'Cuenta'), abierta_en, num_items, total y sus renglones abiertos (id del
+    renglón, producto, variación, cantidad, precio, notas, hora). Sirve también
+    como vista de cocina: los renglones traen las notas y la hora. Úsala antes
+    de agregar, editar, quitar, pedir cuenta o cobrar una mesa."""
+    permiso = _requiere_permiso("listar_mesas")
+    if permiso:
+        return permiso
+    try:
+        return mcp_mesas.listar_mesas_mcp(tenant_de_request())
+    except Exception as e:
+        return {"error": f"No se pudieron listar las mesas: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def proponer_mesa(
+    nombre: str | None = None, capacidad: int | None = None,
+    mesa_id: str | None = None,
+) -> dict:
+    """PRIMER paso para CREAR o EDITAR una mesa del restaurante (rol Mesero):
+    valida y guarda un borrador con el diff; NO toca la BD. Sin mesa_id crea
+    (nombre obligatorio, capacidad opcional); con mesa_id edita nombre y/o
+    capacidad. Aplica con confirmar_mesa."""
+    permiso = _requiere_permiso("proponer_mesa")
+    if permiso:
+        return permiso
+    try:
+        return mcp_mesas.proponer_mesa(
+            tenant_de_request(), clave_de_request(), nombre, capacidad, mesa_id
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la mesa: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_mesa(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para guardar la mesa (rol Mesero): crea o
+    actualiza y devuelve id + estado ('Libre') + ficha. Reintentar con el
+    mismo borrador_id devuelve el MISMO resultado (recibo 24 h)."""
+    permiso = _requiere_permiso("confirmar_mesa")
+    if permiso:
+        return permiso
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_mesa", "escritura", mcp_mesas.confirmar_mesa
+    )
+
+
+@_tool(SOLO_LECTURA)
+def proponer_comanda(
+    items: list[dict], mesa_id: str | None = None, mesa: str | None = None,
+) -> dict:
+    """PRIMER paso para AGREGAR productos a una mesa (rol Mesero): valida
+    contra la BD y guarda un borrador; NO toca la mesa. Indica la mesa por
+    mesa_id (de listar_mesas) o por nombre ('Mesa 4' o '4').
+    items: por renglón {producto_id o producto (nombre exacto), cantidad,
+    variacion? (obligatoria si el platillo tiene presentaciones), notas? para
+    cocina}; o venta_libre=true + descripcion + precio_unitario (>0) + costo? +
+    categoria?. Si falta precio_unitario se usa el de la BD (variación/lote).
+    Devuelve desglose y total_estimado: muéstralos y, solo si el dueño aprueba,
+    llama confirmar_comanda con el borrador_id."""
+    permiso = _requiere_permiso("proponer_comanda")
+    if permiso:
+        return permiso
+    try:
+        return mcp_mesas.proponer_comanda(
+            tenant_de_request(), clave_de_request(), items, mesa_id, mesa
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la comanda: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_comanda(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para agregar a una mesa (rol Mesero): aplica la
+    comanda guardada (abre la mesa si estaba Libre) y devuelve id (mesa_id) +
+    estado final. Reintentar con el mismo borrador_id devuelve el MISMO
+    resultado (recibo 24 h). Si la mesa está en Cuenta, primero regrésala con
+    regresar_mesa."""
+    permiso = _requiere_permiso("confirmar_comanda")
+    if permiso:
+        return permiso
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_comanda", "escritura", mcp_mesas.confirmar_comanda
+    )
+
+
+@_tool(CONFIRMACION)
+def editar_renglon_mesa(
+    mesa_id: str, item_id: str, cantidad: float | None = None,
+    precio_unitario: float | None = None, notas: str | None = None,
+    motivo: str = "",
+) -> dict:
+    """Corrige UN renglón abierto de una mesa (rol Mesero): cantidad,
+    precio_unitario y/o notas de cocina. Devuelve el diff antes/después y
+    queda en la auditoría. Para quitar el renglón usa quitar_renglon_mesa."""
+    permiso = _requiere_permiso("editar_renglon_mesa")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "correccion")
+    if sin:
+        return sin
+    try:
+        return mcp_mesas.editar_renglon_mesa(
+            tenant_de_request(), clave, mesa_id, item_id,
+            cantidad=cantidad, precio_unitario=precio_unitario, notas=notas,
+            motivo=motivo,
+        )
+    except Exception as e:
+        return {"error": f"No se pudo editar el renglón de la mesa: {e}"}
+
+
+@_tool(CONFIRMACION)
+def quitar_renglon_mesa(mesa_id: str, item_id: str, motivo: str) -> dict:
+    """Quita UN renglón de la comanda abierta de una mesa (rol Mesero); el
+    motivo es obligatorio y queda en la auditoría. Si era el último renglón,
+    la mesa vuelve a Libre. Devuelve id + estado final de la mesa."""
+    permiso = _requiere_permiso("quitar_renglon_mesa")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "correccion")
+    if sin:
+        return sin
+    try:
+        return mcp_mesas.quitar_renglon_mesa(
+            tenant_de_request(), clave, mesa_id, item_id, motivo
+        )
+    except Exception as e:
+        return {"error": f"No se pudo quitar el renglón de la mesa: {e}"}
+
+
+@_tool(CONFIRMACION)
+def pedir_cuenta_mesa(mesa_id: str | None = None, mesa: str | None = None) -> dict:
+    """Marca una mesa Ocupada como 'Cuenta' (rol Mesero): los clientes
+    pidieron la cuenta. No cobra todavía; para cobrar usa proponer_cobro_mesa.
+    Acepta mesa_id o nombre ('Mesa 4' / '4'). Mientras esté en Cuenta no se
+    pueden agregar renglones (regrésala con regresar_mesa si siguen pidiendo)."""
+    permiso = _requiere_permiso("pedir_cuenta_mesa")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "escritura")
+    if sin:
+        return sin
+    try:
+        return mcp_mesas.pedir_cuenta_mesa(tenant_de_request(), clave, mesa_id, mesa)
+    except Exception as e:
+        return {"error": f"No se pudo pedir la cuenta: {e}"}
+
+
+@_tool(CONFIRMACION)
+def regresar_mesa(mesa_id: str | None = None, mesa: str | None = None) -> dict:
+    """Regresa una mesa de 'Cuenta' a 'Ocupada' (rol Mesero): se equivocaron
+    de mesa o siguen pidiendo. Acepta mesa_id o nombre."""
+    permiso = _requiere_permiso("regresar_mesa")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "escritura")
+    if sin:
+        return sin
+    try:
+        return mcp_mesas.regresar_mesa(tenant_de_request(), clave, mesa_id, mesa)
+    except Exception as e:
+        return {"error": f"No se pudo regresar la mesa a Ocupada: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def proponer_cobro_mesa(
+    mesa_id: str | None = None, mesa: str | None = None,
+    pago: dict | None = None, nota: str = "",
+) -> dict:
+    """PRIMER paso para COBRAR una mesa (rol Mesero): arma el desglose REAL
+    desde los renglones abiertos de la mesa, valida el pago y guarda un
+    borrador; NO cobra ni libera nada. Acepta mesa_id o nombre.
+    pago: igual que proponer_venta — efectivo (monto_recibido), tarjeta_debito/
+    tarjeta_credito (terminal_id? de listar_terminales, referencia?) o mixto
+    (pagos: [{metodo, monto, terminal_id?, referencia?}]); propina opcional;
+    vacío = sin método. Devuelve desglose y total_estimado: muéstralos y, solo
+    si el dueño aprueba, llama confirmar_cobro_mesa."""
+    permiso = _requiere_permiso("proponer_cobro_mesa")
+    if permiso:
+        return permiso
+    try:
+        return mcp_mesas.proponer_cobro_mesa(
+            tenant_de_request(), clave_de_request(), mesa_id, mesa, pago, nota
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer el cobro de la mesa: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_cobro_mesa(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para COBRAR una mesa (rol Mesero): cobra con el
+    motor real del POS (PEPS/receta, ticket, pago, comisión de terminal,
+    turno abierto), libera la mesa en la misma transacción y devuelve
+    orden_id, n_ticket, estado y mesa_estado ('Libre'). Si la comanda cambió
+    desde la propuesta devuelve DEPENDENCIA_CAMBIADA y no cobra nada. Reintentar
+    con el mismo borrador_id devuelve el MISMO resultado (recibo 24 h)."""
+    permiso = _requiere_permiso("confirmar_cobro_mesa")
+    if permiso:
+        return permiso
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_cobro_mesa", "escritura",
+        mcp_mesas.confirmar_cobro_mesa,
+    )
+
+
+@_tool(SOLO_LECTURA)
+def cancelar_comanda(
+    mesa_id: str | None = None, mesa: str | None = None, motivo: str = "",
+) -> dict:
+    """PRIMER paso para CANCELAR una comanda abierta SIN cobrar (rol Mesero):
+    NO borra nada; valida motivo obligatorio y guarda un borrador con el diff
+    (renglones, total, estado → Libre). Aplica con confirmar_anulacion."""
+    permiso = _requiere_permiso("cancelar_comanda")
+    if permiso:
+        return permiso
+    try:
+        return mcp_mesas.proponer_cancelar_comanda(
+            tenant_de_request(), clave_de_request(), motivo, mesa_id, mesa
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la cancelación de la comanda: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def ver_turno_actual() -> dict:
+    """Turno de caja ABIERTO ahora mismo (rol Mesero o Cajero): id, hora de
+    apertura, fondo, número de órdenes, total del turno y efectivo esperado en
+    vivo. Devuelve turno: null si no hay ninguno abierto."""
+    permiso = _requiere_permiso("ver_turno_actual")
+    if permiso:
+        return permiso
+    try:
+        return mcp_caja.ver_turno_actual_mcp(tenant_de_request())
+    except Exception as e:
+        return {"error": f"No se pudo leer el turno actual: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def listar_turnos(limite: int = 20) -> dict:
+    """Historial de turnos de caja (rol Cajero o Analista), más reciente
+    primero: abiertos con esperado en vivo y cerrados con su arqueo
+    (efectivo_esperado, efectivo_contado, diferencia, notas, órdenes, total)."""
+    permiso = _requiere_permiso("listar_turnos")
+    if permiso:
+        return permiso
+    try:
+        return mcp_caja.listar_turnos_mcp(tenant_de_request(), limite)
+    except Exception as e:
+        return {"error": f"No se pudieron listar los turnos: {e}"}
+
+
+@_tool(CONFIRMACION)
+def abrir_turno(monto_apertura: float) -> dict:
+    """Abre un turno de caja con fondo de cajón (rol Cajero). Solo puede haber
+    un turno abierto: los cobros siguientes (incluidos los de mesa) se le
+    adscriben automáticamente. Devuelve id + estado 'Abierto'."""
+    permiso = _requiere_permiso("abrir_turno")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "escritura")
+    if sin:
+        return sin
+    try:
+        return mcp_caja.abrir_turno_mcp(tenant_de_request(), clave, monto_apertura)
+    except Exception as e:
+        return {"error": f"No se pudo abrir el turno: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def proponer_cierre_turno(
+    efectivo_contado: float, turno_id: str | None = None, notas: str = "",
+) -> dict:
+    """PRIMER paso para CERRAR el turno de caja con arqueo (rol Cajero): NO
+    cierra nada; calcula el efectivo esperado en vivo y guarda un borrador con
+    contado, diferencia prevista y notas. Si no envías turno_id usa el turno
+    abierto. Aplica con confirmar_cierre_turno."""
+    permiso = _requiere_permiso("proponer_cierre_turno")
+    if permiso:
+        return permiso
+    try:
+        return mcp_caja.proponer_cierre_turno(
+            tenant_de_request(), clave_de_request(), efectivo_contado,
+            turno_id, notas,
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer el cierre del turno: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_cierre_turno(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para CERRAR el turno (rol Cajero): aplica el
+    arqueo real contra el efectivo esperado, devuelve id + estado 'Cerrado' +
+    efectivo_esperado/contado/diferencia. Reintentar con el mismo borrador_id
+    devuelve el MISMO resultado (recibo 24 h)."""
+    permiso = _requiere_permiso("confirmar_cierre_turno")
+    if permiso:
+        return permiso
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_cierre_turno", "correccion",
+        mcp_caja.confirmar_cierre_turno,
+    )
+
+
+@_tool(CONFIRMACION)
+def editar_turno(
+    turno_id: str, monto_apertura: float | None = None,
+    efectivo_contado: float | None = None, notas: str | None = None,
+    motivo: str = "",
+) -> dict:
+    """Edita un turno (rol Cajero). Turno ABIERTO: fondo de caja y/o notas.
+    Turno CERRADO: corrección de arqueo cambiando efectivo_contado (recalcula
+    la diferencia contra el esperado congelado y marca 'Arqueo corregido') y/o
+    notas. Queda en la auditoría con motivo."""
+    permiso = _requiere_permiso("editar_turno")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "correccion")
+    if sin:
+        return sin
+    try:
+        return mcp_caja.editar_turno_mcp(
+            tenant_de_request(), clave, turno_id, monto_apertura,
+            efectivo_contado, notas, motivo,
+        )
+    except Exception as e:
+        return {"error": f"No se pudo editar el turno: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def listar_terminales() -> dict:
+    """Lista las terminales bancarias del negocio (rol Mesero o Cajero) con
+    su id, nombre, banco, comisiones de débito/crédito y cuota fija. Usa el id
+    como terminal_id en los pagos con tarjeta de proponer_venta/proponer_cobro_mesa
+    para que la comisión bancaria se calcule igual que en el POS."""
+    permiso = _requiere_permiso("listar_terminales")
+    if permiso:
+        return permiso
+    try:
+        return mcp_caja.listar_terminales_mcp(tenant_de_request())
+    except Exception as e:
+        return {"error": f"No se pudieron listar las terminales: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def proponer_terminal(
+    terminal_id: str | None = None, nombre: str | None = None,
+    banco: str | None = None, comision_debito_pct: float | None = None,
+    comision_credito_pct: float | None = None,
+    comision_fija: float | None = None, activo: bool | None = None,
+) -> dict:
+    """PRIMER paso para CREAR o EDITAR una terminal bancaria (rol Cajero):
+    valida y guarda un borrador con el diff; NO guarda nada. Sin terminal_id
+    crea (nombre obligatorio; comisiones 0 por defecto); con terminal_id edita
+    solo los campos enviados. Aplica con confirmar_terminal."""
+    permiso = _requiere_permiso("proponer_terminal")
+    if permiso:
+        return permiso
+    try:
+        return mcp_caja.proponer_terminal(
+            tenant_de_request(), clave_de_request(), terminal_id, nombre, banco,
+            comision_debito_pct, comision_credito_pct, comision_fija, activo,
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la terminal: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_terminal(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para guardar la terminal (rol Cajero): crea o
+    actualiza y devuelve id + estado ('activo'/'inactivo') + ficha. Reintentar
+    con el mismo borrador_id devuelve el MISMO resultado (recibo 24 h)."""
+    permiso = _requiere_permiso("confirmar_terminal")
+    if permiso:
+        return permiso
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_terminal", "escritura",
+        mcp_caja.confirmar_terminal,
+    )
+
+
+@_tool(SOLO_LECTURA)
+def listar_conteos(limite: int = 20) -> dict:
+    """Estado de los conteos físicos de inventario (rol Inventario): el conteo
+    ABIERTO si existe (activo) y el historial de cerrados con su resumen."""
+    permiso = _requiere_permiso("listar_conteos")
+    if permiso:
+        return permiso
+    try:
+        return mcp_conteos.listar_conteos_mcp(tenant_de_request(), limite)
+    except Exception as e:
+        return {"error": f"No se pudieron listar los conteos: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def ver_conteo(conteo_id: str | None = None) -> dict:
+    """Detalle de un conteo (rol Inventario): si no envías conteo_id devuelve
+    el conteo abierto actual; si lo envías, ese conteo (abierto o cerrado) con
+    sus renglones (esperado, contado, vivo, delta, resolución)."""
+    permiso = _requiere_permiso("ver_conteo")
+    if permiso:
+        return permiso
+    try:
+        return mcp_conteos.ver_conteo_mcp(tenant_de_request(), conteo_id)
+    except Exception as e:
+        return {"error": f"No se pudo leer el conteo: {e}"}
+
+
+@_tool(CONFIRMACION)
+def abrir_conteo(alcance: dict | None = None) -> dict:
+    """ABRE un conteo físico de inventario (rol Inventario): congela el
+    snapshot del stock actual (por producto+variación, incluidos stock 0).
+    Solo puede haber UN conteo abierto. alcance opcional para conteo PARCIAL:
+    {categorias?: [nombres], productos?: [nombres], producto_ids?: [ids]};
+    vacío/omitido = conteo completo. Devuelve id + estado 'abierto' + items."""
+    permiso = _requiere_permiso("abrir_conteo")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "escritura")
+    if sin:
+        return sin
+    try:
+        return mcp_conteos.abrir_conteo_mcp(tenant_de_request(), clave, alcance)
+    except Exception as e:
+        return {"error": f"No se pudo abrir el conteo: {e}"}
+
+
+@_tool(CONFIRMACION)
+def guardar_capturas_conteo(conteo_id: str, items: list[dict]) -> dict:
+    """Guarda lo CONTADO en un conteo abierto (rol Inventario). items:
+    [{producto, variacion? ('' = base), contado}] — valor ABSOLUTO (no
+    incremental); contado null borra la captura. Idempotente: repetir una
+    captura no la duplica. Devuelve guardados y no_encontrados."""
+    permiso = _requiere_permiso("guardar_capturas_conteo")
+    if permiso:
+        return permiso
+    clave = clave_de_request()
+    sin = _cuota_directa(clave, "escritura")
+    if sin:
+        return sin
+    try:
+        return mcp_conteos.guardar_capturas_conteo_mcp(
+            tenant_de_request(), clave, conteo_id, items
+        )
+    except Exception as e:
+        return {"error": f"No se pudo guardar la captura del conteo: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def proponer_cierre_conteo(
+    conteo_id: str, resoluciones: list[dict] | None = None,
+    fecha: str | None = None,
+) -> dict:
+    """PRIMER paso para CERRAR un conteo (rol Inventario): NO cierra nada;
+    calcula el preview contra el stock VIVO y guarda un borrador.
+    resoluciones: [{producto, variacion?, resolucion?, costo?, precio_venta?,
+    precio_real?}]; faltantes: merma (default) | venta | error_sistema;
+    sobrantes: error_sistema (default) | entrada_no_registrada. 'venta' acepta
+    precio_real (default: precio de lista); entrada_no_registrada acepta
+    costo/precio_venta. fecha 'YYYY-MM-DD' para las ventas declaradas.
+    Aplica con confirmar_cierre_conteo."""
+    permiso = _requiere_permiso("proponer_cierre_conteo")
+    if permiso:
+        return permiso
+    try:
+        return mcp_conteos.proponer_cierre_conteo(
+            tenant_de_request(), clave_de_request(), conteo_id, resoluciones, fecha
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer el cierre del conteo: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_cierre_conteo(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para CERRAR el conteo (rol Inventario): aplica
+    las resoluciones en una transacción (merma/venta/entrada/ajuste), deja el
+    conteo 'cerrado' y devuelve id + resumen. Si un renglón falla no se aplica
+    nada. Reintentar con el mismo borrador_id devuelve el MISMO resultado
+    (recibo 24 h)."""
+    permiso = _requiere_permiso("confirmar_cierre_conteo")
+    if permiso:
+        return permiso
+    con_costos = ver_costos_de_request()
+
+    def _aplicar(tenant, clave, datos):
+        return mcp_conteos.confirmar_cierre_conteo(tenant, clave, datos, con_costos=con_costos)
+
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_cierre_conteo", "correccion", _aplicar
+    )
+
+
+@_tool(SOLO_LECTURA)
+def proponer_catalogo(cambios: dict) -> dict:
+    """PRIMER paso para cambiar la CONFIGURACIÓN DEL CATÁLOGO/CARTA (roles
+    Diseñador o Inventario): valida y guarda un borrador con el diff; NO
+    cambia nada. Campos: template ('menu' = carta/menú, 'grid-clasico',
+    'grid-card'), titulo, subtitulo, tema, mostrar_precios, mostrar_stock,
+    mostrar_categorias, agrupar_por_categoria, columnas_movil (1|2),
+    ocultar_agotados, relacion_imagen ('1:1'|'4:5'), activo (publicar),
+    canasta_activada, canasta_destino ('whatsapp'|'instagram'),
+    canasta_mensaje. Aplica con confirmar_catalogo."""
+    permiso = _requiere_permiso("proponer_catalogo")
+    if permiso:
+        return permiso
+    try:
+        return mcp_imagenes.proponer_catalogo(
+            tenant_de_request(), clave_de_request(), cambios or {}
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer el cambio de catálogo: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_catalogo(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para guardar la configuración del catálogo/carta
+    (roles Diseñador o Inventario): aplica solo lo guardado y devuelve id +
+    estado 'actualizado' + la configuración resultante. Reintentar con el
+    mismo borrador_id devuelve el MISMO resultado (recibo 24 h)."""
+    permiso = _requiere_permiso("confirmar_catalogo")
+    if permiso:
+        return permiso
+    return _confirmar_con_borrador(
+        borrador_id, "proponer_catalogo", "correccion",
+        mcp_imagenes.confirmar_catalogo,
+    )
+
+
 # ── Nivel 3: IMÁGENES (efecto directo, con cuota de escrituras) ───────────────
 # Adjuntar una foto no corrompe datos de negocio como crear/editar producto,
 # así que NO pasa por borrador→confirmar: se aplica directo, cuenta para la
@@ -1444,11 +2040,12 @@ def adjuntar_imagen(
 
 @_tool(SOLO_LECTURA)
 def config_catalogo() -> dict:
-    """Configuración VISUAL del catálogo (rol Diseñador): relación de aspecto de
-    las fotos ('1:1' o '4:5'), color de fondo, tema y título. CONSÚLTALA ANTES
-    de generar o adjuntar imágenes: usa esa misma proporción y combina con el
-    fondo/tema. adjuntar_imagen con encaje 'marco' ya rellena el borde hasta esa
-    proporción."""
+    """Configuración del catálogo/carta (roles Diseñador o Inventario):
+    relación de aspecto de las fotos ('1:1' o '4:5'), color de fondo, tema,
+    título, template ('menu' = carta), visibilidad de precios/stock/categorías,
+    agrupación y canasta. CONSÚLTALA ANTES de generar o adjuntar imágenes: usa
+    esa misma proporción y combina con el fondo/tema. Para cambiarla usa
+    proponer_catalogo → confirmar_catalogo."""
     permiso = _requiere_permiso("config_catalogo")
     if permiso:
         return permiso

@@ -612,6 +612,32 @@ def confirmar_anulacion(tenant_id: str, clave_id: int, datos: dict) -> dict:
             return r
         return r
 
+    if tipo == "cancelar_comanda":
+        from database.mesas import cancelar_orden_mesa
+        mesa_id = str(datos.get("entidad_id"))
+        base = datos.get("base") or {}
+        r = cancelar_orden_mesa(mesa_id, tenant_id)
+        if not r.get("ok"):
+            return _error("NO_SE_PUDO_CANCELAR", r.get("mensaje") or "No se pudo cancelar la comanda.")
+        _log(
+            tenant_id, "venta", "mesa", "anular",
+            f"El agente IA canceló la comanda de {datos.get('mesa_nombre')} "
+            f"({base.get('items')} renglón(es), ${base.get('total')}): {motivo}",
+            mesa_id,
+            {"origen": "agente_ia", "mesa_nombre": datos.get("mesa_nombre"),
+             "items": base.get("items"), "total": base.get("total"),
+             "cancelados": r.get("cancelados"), "estado": ["Ocupada/Cuenta", "Libre"]},
+            clave_id, motivo,
+        )
+        return {
+            "ok": True,
+            "id": mesa_id,
+            "mesa_id": mesa_id,
+            "mesa_nombre": datos.get("mesa_nombre"),
+            "estado": "Libre",
+            "cancelados": r.get("cancelados"),
+        }
+
     if tipo == "deshacer_accion":
         objetivo = datos.get("tipo_objetivo")
         target = datos.get("target")

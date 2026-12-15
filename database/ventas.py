@@ -2096,6 +2096,7 @@ def cobrar_carrito(
             "metodo_pago": pago_cols["metodo_pago"] if ventas_a_guardar else None,
             "propina": pago_cols["propina"] if ventas_a_guardar else 0,
             "cambio": pago_cols["cambio"] if ventas_a_guardar else None,
+            "comision_total": pago_cols.get("comision_total", 0.0) if ventas_a_guardar else 0.0,
             "mesa_id": mesa_id,
             "mesa_nombre": mesa_nombre,
             # ── Cliente + puntos (para el toast del POS) ──

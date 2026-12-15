@@ -375,10 +375,11 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             await sesion.initialize()
             herramientas = await sesion.list_tools()
             nombres = {t.name for t in herramientas.tools}
-            verificar("nivel 2: 14 herramientas (catalogo + analisis + ventas + P0 lectura)",
-                      len(nombres) == 14
+            verificar("nivel 2: 16 herramientas (catalogo + analisis + ventas + P0/P1 lectura)",
+                      len(nombres) == 16
                       and {"resumen_negocio", "hallazgos_inteligentes", "ventas_recientes", "top_vendidos",
-                           "ver_producto", "listar_gastos", "ver_gasto", "ver_venta", "listar_auditoria"} <= nombres
+                           "ver_producto", "listar_gastos", "ver_gasto", "ver_venta", "listar_auditoria",
+                           "listar_mesas", "listar_turnos"} <= nombres
                       and "proponer_producto" not in nombres and "confirmar_producto" not in nombres,
                       str(nombres))
 
@@ -504,14 +505,17 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             await sesion.initialize()
             herramientas = await sesion.list_tools()
             nombres = {t.name for t in herramientas.tools}
-            verificar("nivel 3 (inventario+disenador): 30 herramientas", len(nombres) == 30
+            verificar("nivel 3 (inventario+disenador): 38 herramientas", len(nombres) == 38
                       and {"proponer_producto", "confirmar_producto",
                            "proponer_edicion", "confirmar_edicion",
                            "abrir_importacion", "agregar_renglones",
                            "ver_importacion", "confirmar_importacion",
                            "descartar_importacion", "ver_producto",
                            "descartar_borrador", "listar_auditoria",
-                           "deshacer_ultima_accion", "confirmar_anulacion"} <= nombres, str(nombres))
+                           "deshacer_ultima_accion", "confirmar_anulacion",
+                           "abrir_conteo", "guardar_capturas_conteo",
+                           "proponer_cierre_conteo", "confirmar_cierre_conteo",
+                           "proponer_catalogo", "confirmar_catalogo"} <= nombres, str(nombres))
             confirmar = next(t for t in herramientas.tools if t.name == "confirmar_producto")
             verificar("confirmar_producto es destructiveHint",
                       bool(confirmar.annotations and confirmar.annotations.destructive_hint))
@@ -733,8 +737,8 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
         async with ClientSession(leer, escribir) as sesion:
             await sesion.initialize()
             herramientas = await sesion.list_tools()
-            verificar("misma clave con rol analista: 14 herramientas sin regenerar",
-                      len(herramientas.tools) == 14, str([t.name for t in herramientas.tools]))
+            verificar("misma clave con rol analista: 16 herramientas sin regenerar",
+                      len(herramientas.tools) == 16, str([t.name for t in herramientas.tools]))
     nivel_nuevo = q("SELECT nivel FROM mcp_api_keys WHERE id = %s", (id_a["id"],))[0]["nivel"]
     verificar("nivel derivado de los roles: 2", nivel_nuevo == 2, str(nivel_nuevo))
 
@@ -1799,6 +1803,304 @@ async def prueba_p0_agente_gerente():
     claves_db.cambiar_ver_costos(id_key, TENANT_A, False)
 
 
+async def prueba_p1_restaurante():
+    """P1 restaurante: mesas/comandas, cobro de mesa con terminal y turno,
+    conteos con merma, turnos con arqueo y configuración de carta."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    print("\n-- P1 restaurante --")
+
+    gen = q("SELECT id FROM productos WHERE tenant_id=%s AND es_generico=true LIMIT 1",
+            (TENANT_A,))
+    if not gen:
+        q("INSERT INTO productos (producto, imagen, Estado, tenant_id, tipo_producto, es_generico) "
+          "VALUES ('Venta libre','No hay foto','Activo',%s,'servicio',true)", (TENANT_A,))
+    q("DELETE FROM catalogo_config WHERE tenant_id = %s", (TENANT_A,))
+
+    clave = f"nezzura_mcp_{secrets.token_hex(24)}"
+    q("INSERT INTO mcp_api_keys (tenant_id, nombre, key_hash, key_prefix, nivel, roles) "
+      "VALUES (%s,'P1',%s,%s,3,%s)",
+      (TENANT_A, hashlib.sha256(clave.encode()).hexdigest(), clave[:12],
+       "mesero,cajero,inventario,analista"))
+    id_key = q("SELECT id FROM mcp_api_keys WHERE key_hash=%s",
+               (hashlib.sha256(clave.encode()).hexdigest(),))[0]["id"]
+    claves_db.cambiar_ver_costos(id_key, TENANT_A, True)
+
+    def stock_de(nombre: str) -> float:
+        return float(q(
+            "SELECT COALESCE(SUM(l.Stock_Lote), 0) AS s FROM lotes l "
+            "JOIN productos p ON p.id = l.producto_id "
+            "WHERE p.tenant_id = %s AND p.Producto = %s AND l.Estado = 'Activo'",
+            (TENANT_A, nombre))[0]["s"])
+
+    async with streamable_http_client(
+        f"{BASE}/mcp",
+        http_client=httpx2.AsyncClient(headers={"X-API-Key": clave}, timeout=30),
+    ) as (leer, escribir):
+        async with ClientSession(leer, escribir) as s:
+            await s.initialize()
+            nombres = {t.name for t in (await s.list_tools()).tools}
+            verificar("P1: tools de mesas/caja/conteos/carta visibles",
+                      {"listar_mesas", "proponer_mesa", "confirmar_mesa",
+                       "proponer_comanda", "confirmar_comanda",
+                       "editar_renglon_mesa", "quitar_renglon_mesa",
+                       "pedir_cuenta_mesa", "regresar_mesa",
+                       "proponer_cobro_mesa", "confirmar_cobro_mesa",
+                       "cancelar_comanda", "abrir_turno", "ver_turno_actual",
+                       "proponer_cierre_turno", "confirmar_cierre_turno",
+                       "editar_turno", "listar_terminales", "proponer_terminal",
+                       "confirmar_terminal", "abrir_conteo",
+                       "guardar_capturas_conteo", "proponer_cierre_conteo",
+                       "confirmar_cierre_conteo", "proponer_catalogo",
+                       "confirmar_catalogo"} <= nombres, str(nombres))
+
+            # ── Mesas ──
+            r = await llamar(s, "proponer_mesa", {"nombre": "Mesa 1", "capacidad": 4})
+            b = r.get("borrador_id", "")
+            verificar("proponer_mesa: borrador", bool(b), json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_mesa", {"borrador_id": b})
+            mesa1 = r.get("id")
+            verificar("confirmar_mesa: id + estado Libre",
+                      bool(mesa1) and r.get("estado") == "Libre", json.dumps(r))
+            r = await llamar(s, "proponer_mesa", {"nombre": "Mesa 2", "capacidad": 2})
+            r = await llamar(s, "confirmar_mesa", {"borrador_id": r.get("borrador_id")})
+            mesa2 = r.get("id")
+            r = await llamar(s, "listar_mesas", {})
+            verificar("listar_mesas: 2 mesas",
+                      len(r.get("mesas", [])) == 2, json.dumps(r)[:250])
+
+            # ── Comanda por nombre de mesa: variación + nota + venta libre ──
+            r = await llamar(s, "proponer_comanda", {
+                "mesa": "Mesa 1",
+                "items": [
+                    {"producto": "Llavero Corazones", "variacion": "Blanco",
+                     "cantidad": 2, "notas": "sin moño"},
+                    {"venta_libre": True, "descripcion": "Postre especial",
+                     "precio_unitario": 35, "costo": 10},
+                ]})
+            verificar("proponer_comanda: variación + venta libre, total 85",
+                      bool(r.get("borrador_id")) and r.get("total_estimado") == 85,
+                      json.dumps(r)[:400])
+            b = r.get("borrador_id", "")
+            r = await llamar(s, "confirmar_comanda", {"borrador_id": b})
+            verificar("confirmar_comanda: mesa Ocupada",
+                      r.get("ok") is True and r.get("estado") == "Ocupada"
+                      and r.get("id") == mesa1, json.dumps(r))
+            r = await llamar(s, "confirmar_comanda", {"borrador_id": b})
+            verificar("recibo confirmar_comanda: mismo resultado",
+                      r.get("recibo") is True and r.get("estado") == "Ocupada",
+                      json.dumps(r))
+
+            r = await llamar(s, "listar_mesas", {})
+            m1 = next((m for m in r["mesas"] if m["id"] == mesa1), {})
+            items = m1.get("items") or []
+            verificar("listar_mesas: renglones con notas y total 85",
+                      len(items) == 2 and abs(float(m1.get("total") or 0) - 85) < 0.01
+                      and any(i.get("notas") == "sin moño" for i in items),
+                      json.dumps(m1)[:400])
+            item_ll = next(i for i in items if i["producto"] == "Llavero Corazones")
+            item_libre = next(i for i in items if i.get("descripcion") == "Postre especial")
+
+            r = await llamar(s, "editar_renglon_mesa", {
+                "mesa_id": mesa1, "item_id": item_ll["id"],
+                "cantidad": 1, "motivo": "solo era 1"})
+            verificar("editar_renglon_mesa: diff cantidad 2→1",
+                      r.get("ok") is True and r.get("cambios", {}).get("cantidad") == [2.0, 1.0],
+                      json.dumps(r))
+            r = await llamar(s, "quitar_renglon_mesa", {
+                "mesa_id": mesa1, "item_id": item_libre["id"], "motivo": "ya no lo pidió"})
+            verificar("quitar_renglon_mesa: mesa sigue Ocupada",
+                      r.get("ok") is True and r.get("estado") == "Ocupada", json.dumps(r))
+            r = await llamar(s, "proponer_comanda", {
+                "mesa_id": mesa1,
+                "items": [{"producto": "Camisa Polo Azul", "cantidad": 1}]})
+            r = await llamar(s, "confirmar_comanda", {"borrador_id": r.get("borrador_id")})
+            verificar("segunda comanda: agrega a la misma mesa",
+                      r.get("ok") is True, json.dumps(r))
+
+            r = await llamar(s, "pedir_cuenta_mesa", {"mesa": "Mesa 1"})
+            verificar("pedir_cuenta_mesa: Cuenta", r.get("estado") == "Cuenta", json.dumps(r))
+            r = await llamar(s, "proponer_comanda", {
+                "mesa_id": mesa1,
+                "items": [{"producto": "Camisa Polo Azul", "cantidad": 1}]})
+            verificar("comanda en Cuenta: error MESA_EN_CUENTA",
+                      r.get("codigo") == "MESA_EN_CUENTA", json.dumps(r))
+            r = await llamar(s, "regresar_mesa", {"mesa": "Mesa 1"})
+            verificar("regresar_mesa: Ocupada", r.get("estado") == "Ocupada", json.dumps(r))
+            r = await llamar(s, "pedir_cuenta_mesa", {"mesa_id": mesa1})
+
+            # ── cancelar_comanda en Mesa 2 ──
+            r = await llamar(s, "proponer_comanda", {
+                "mesa_id": mesa2,
+                "items": [{"producto": "Camisa Polo Azul", "cantidad": 1,
+                           "notas": "para llevar"}]})
+            r = await llamar(s, "confirmar_comanda", {"borrador_id": r.get("borrador_id")})
+            r = await llamar(s, "cancelar_comanda", {
+                "mesa_id": mesa2, "motivo": "se arrepintió"})
+            b = r.get("borrador_id", "")
+            verificar("cancelar_comanda: borrador con diff",
+                      bool(b) and r.get("tipo") == "cancelar_comanda", json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("confirmar_anulacion cancelar_comanda: Libre",
+                      r.get("ok") is True and r.get("estado") == "Libre", json.dumps(r))
+
+            # ── Terminal y turno ──
+            r = await llamar(s, "proponer_terminal", {
+                "nombre": "Terminal BBVA", "banco": "BBVA",
+                "comision_debito_pct": 1.5, "comision_credito_pct": 2.5,
+                "comision_fija": 0.5})
+            b = r.get("borrador_id", "")
+            verificar("proponer_terminal: borrador", bool(b), json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_terminal", {"borrador_id": b})
+            term_id = r.get("id")
+            verificar("confirmar_terminal: id + activo",
+                      bool(term_id) and r.get("estado") == "activo", json.dumps(r)[:300])
+            r = await llamar(s, "listar_terminales", {})
+            verificar("listar_terminales incluye la terminal",
+                      any(t["id"] == term_id for t in r.get("terminales", [])),
+                      json.dumps(r)[:250])
+
+            r = await llamar(s, "abrir_turno", {"monto_apertura": 500})
+            turno_id = r.get("id")
+            verificar("abrir_turno: id + Abierto",
+                      bool(turno_id) and r.get("estado") == "Abierto", json.dumps(r))
+            r = await llamar(s, "ver_turno_actual", {})
+            verificar("ver_turno_actual: turno abierto",
+                      (r.get("turno") or {}).get("id") == turno_id, json.dumps(r)[:300])
+
+            # ── Cobro de mesa con tarjeta + terminal + propina ──
+            r = await llamar(s, "listar_mesas", {})
+            m1 = next(m for m in r["mesas"] if m["id"] == mesa1)
+            total_mesa1 = round(float(m1.get("total") or 0), 2)
+            r = await llamar(s, "proponer_cobro_mesa", {
+                "mesa": "Mesa 1",
+                "pago": {"metodo": "tarjeta_debito", "terminal_id": term_id,
+                         "propina": 10}})
+            b = r.get("borrador_id", "")
+            verificar("proponer_cobro_mesa: desglose desde la mesa",
+                      bool(b) and r.get("total_estimado") == total_mesa1,
+                      json.dumps(r)[:400])
+            r = await llamar(s, "confirmar_cobro_mesa", {"borrador_id": b})
+            verificar("confirmar_cobro_mesa: ticket + mesa Libre",
+                      r.get("ok") is True and bool(r.get("n_ticket"))
+                      and r.get("estado") == "Activa"
+                      and r.get("mesa_estado") == "Libre", json.dumps(r)[:350])
+            orden_mesa = r.get("orden_id")
+            r2 = await llamar(s, "confirmar_cobro_mesa", {"borrador_id": b})
+            verificar("recibo confirmar_cobro_mesa: mismo resultado",
+                      r2.get("recibo") is True and r2.get("n_ticket") == r.get("n_ticket"),
+                      json.dumps(r2)[:250])
+            ord_fila = q(
+                "SELECT turno_id, mesa_id, mesa_nombre, total, propina, pagos, comision_total "
+                "FROM ordenes WHERE id=%s::uuid", (orden_mesa,))[0]
+            verificar("orden de mesa: trazabilidad, turno y comisión de terminal",
+                      str(ord_fila["mesa_id"]) == mesa1
+                      and ord_fila["mesa_nombre"] == "Mesa 1"
+                      and str(ord_fila["turno_id"]) == turno_id
+                      and abs(float(ord_fila["total"]) - total_mesa1) < 0.01
+                      and float(ord_fila["propina"]) == 10
+                      and float(ord_fila["comision_total"]) > 0
+                      and ord_fila["pagos"][0].get("terminal_id") == term_id,
+                      json.dumps(ord_fila, default=str))
+            r = await llamar(s, "listar_mesas", {})
+            m1 = next(m for m in r["mesas"] if m["id"] == mesa1)
+            verificar("mesa cobrada queda Libre sin renglones",
+                      m1["estado"] == "Libre" and not m1["items"],
+                      json.dumps(m1)[:250])
+
+            r = await llamar(s, "ventas_recientes", {
+                "periodo": "todo", "mesa": "Mesa 1", "limite": 50})
+            ventas_mesa = r.get("ventas") or []
+            verificar("ventas_recientes: trae ventas de la mesa",
+                      bool(ventas_mesa) and all(v.get("mesa") == "Mesa 1" for v in ventas_mesa),
+                      json.dumps(r)[:300])
+            vv = await llamar(s, "ver_venta", {"venta_id": ventas_mesa[0]["id"]})
+            verificar("ver_venta: mesa y ticket",
+                      vv.get("mesa") == "Mesa 1" and vv.get("ticket_estado") == "Activa",
+                      json.dumps(vv)[:250])
+
+            # ── Conteo parcial con merma ──
+            stock_cam = stock_de("Camisa Polo Azul")
+            r = await llamar(s, "abrir_conteo", {
+                "alcance": {"productos": ["Camisa Polo Azul"]}})
+            conteo_id = r.get("id")
+            verificar("abrir_conteo parcial: snapshot 1 renglón",
+                      bool(conteo_id) and r.get("estado") == "abierto"
+                      and r.get("items_count") == 1, json.dumps(r)[:300])
+            r = await llamar(s, "guardar_capturas_conteo", {
+                "conteo_id": conteo_id,
+                "items": [{"producto": "Camisa Polo Azul", "contado": stock_cam - 2}]})
+            verificar("guardar_capturas_conteo: 1 guardado",
+                      r.get("ok") is True and r.get("guardados") == 1, json.dumps(r))
+            r = await llamar(s, "proponer_cierre_conteo", {
+                "conteo_id": conteo_id,
+                "resoluciones": [{"producto": "Camisa Polo Azul", "resolucion": "merma"}]})
+            b = r.get("borrador_id", "")
+            verificar("proponer_cierre_conteo: preview merma delta -2",
+                      bool(b) and any(c.get("delta") == -2 and c.get("resolucion") == "merma"
+                                      for c in (r.get("cambios_propuestos") or [])),
+                      json.dumps(r)[:350])
+            r = await llamar(s, "confirmar_cierre_conteo", {"borrador_id": b})
+            verificar("confirmar_cierre_conteo: cerrado con 1 merma",
+                      r.get("ok") is True and r.get("estado") == "cerrado"
+                      and (r.get("resumen") or {}).get("mermas") == 1,
+                      json.dumps(r)[:300])
+            verificar("merma aplicada: stock bajó exactamente 2",
+                      abs(stock_de("Camisa Polo Azul") - (stock_cam - 2)) < 0.01,
+                      f"{stock_cam} -> {stock_de('Camisa Polo Azul')}")
+            r = await llamar(s, "ver_conteo", {"conteo_id": conteo_id})
+            verificar("ver_conteo: cerrado",
+                      (r.get("conteo") or {}).get("estado") == "cerrado",
+                      json.dumps(r)[:200])
+
+            # ── Cierre y corrección de turno ──
+            r = await llamar(s, "proponer_cierre_turno", {"efectivo_contado": 505})
+            b = r.get("borrador_id", "")
+            verificar("proponer_cierre_turno: borrador",
+                      bool(b) and "cambios_propuestos" in r, json.dumps(r)[:300])
+            r = await llamar(s, "confirmar_cierre_turno", {"borrador_id": b})
+            verificar("confirmar_cierre_turno: Cerrado, esperado 500, diferencia 5",
+                      r.get("ok") is True and r.get("estado") == "Cerrado"
+                      and r.get("efectivo_esperado") == 500 and r.get("diferencia") == 5,
+                      json.dumps(r))
+            r = await llamar(s, "editar_turno", {
+                "turno_id": turno_id, "efectivo_contado": 500,
+                "motivo": "corrección de arqueo"})
+            verificar("editar_turno: corrige arqueo a diferencia 0",
+                      r.get("ok") is True and r.get("diferencia") == 0, json.dumps(r))
+            r = await llamar(s, "ver_turno_actual", {})
+            verificar("sin turno abierto tras cerrar", r.get("turno") is None,
+                      json.dumps(r)[:200])
+
+            # ── Carta/menú ──
+            r = await llamar(s, "proponer_catalogo", {
+                "cambios": {"template": "menu", "titulo": "Carta Restaurante",
+                            "agrupar_por_categoria": True}})
+            b = r.get("borrador_id", "")
+            verificar("proponer_catalogo: diff template menu",
+                      bool(b) and "template" in (r.get("cambios_propuestos") or {}),
+                      json.dumps(r)[:300])
+            r = await llamar(s, "confirmar_catalogo", {"borrador_id": b})
+            verificar("confirmar_catalogo: actualizado con template menu",
+                      r.get("ok") is True and r.get("estado") == "actualizado"
+                      and (r.get("config") or {}).get("template") == "menu",
+                      json.dumps(r)[:300])
+            r = await llamar(s, "config_catalogo", {})
+            verificar("config_catalogo expone template menu",
+                      r.get("template") == "menu" and r.get("titulo") == "Carta Restaurante",
+                      json.dumps(r)[:300])
+
+            # ── Auditoría de mesa ──
+            r = await llamar(s, "listar_auditoria", {
+                "dominio": "venta", "accion": "anular", "texto": "comanda", "limite": 5})
+            verificar("auditoría: cancelar_comanda con motivo",
+                      any(e.get("motivo") == "se arrepintió" for e in r.get("eventos", [])),
+                      json.dumps(r, default=str)[:300])
+
+    claves_db.cambiar_ver_costos(id_key, TENANT_A, False)
+
+
 def prueba_http():
     print("\n-- HTTP plano --")
     r = httpx.get(f"{BASE}/")
@@ -1831,6 +2133,7 @@ async def main():
     await prueba_compuestos()
     await prueba_variaciones()
     await prueba_p0_agente_gerente()
+    await prueba_p1_restaurante()
 
     print("\n" + "=" * 60)
     if FALLOS:

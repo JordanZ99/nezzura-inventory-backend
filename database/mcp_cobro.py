@@ -129,6 +129,35 @@ _SQL_GENERICO = """
 
 # ── Validación de pago (fail-early: espejo de _procesar_pago de ventas.py) ────
 
+def _validar_terminales_pago(tenant_id: str, pago) -> str | None:
+    """Si el pago referencia terminal_id (simple o dentro de pagos), verifica
+    que exista en el tenant. Evita que el cobro falle al final o que la
+    comisión bancaria quede en 0 por un id inventado."""
+    if not isinstance(pago, dict):
+        return None
+    ids: list[str] = []
+    if pago.get("terminal_id"):
+        ids.append(str(pago["terminal_id"]).strip())
+    for p in pago.get("pagos") or []:
+        if isinstance(p, dict) and p.get("terminal_id"):
+            ids.append(str(p["terminal_id"]).strip())
+    if not ids:
+        return None
+    import uuid as _uuid
+    for tid in dict.fromkeys(ids):
+        try:
+            _uuid.UUID(tid)
+        except ValueError:
+            return f"terminal_id inválido: '{tid}' (debe ser un UUID de listar_terminales)."
+        existe = query(
+            "SELECT 1 FROM terminales WHERE id = %s::uuid AND tenant_id = %s",
+            (tid, tenant_id),
+        )
+        if not existe:
+            return f"No existe la terminal {tid} en este negocio. Usa listar_terminales."
+    return None
+
+
 def _validar_pago(pago, total_estimado: float) -> str | None:
     """
     Devuelve el mensaje de error si el pago no pasaría el motor de cobro; None
@@ -689,6 +718,9 @@ def proponer_venta(
     error_pago = _validar_pago(pago, total_estimado)
     if error_pago:
         return {"error": error_pago}
+    error_term = _validar_terminales_pago(tenant_id, pago)
+    if error_term:
+        return {"error": error_term}
 
     # ── 7: fecha del ticket (día contable; nunca futura) ──
     error_fecha = _validar_fecha(fecha, tenant_id)

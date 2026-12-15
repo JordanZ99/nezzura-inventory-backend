@@ -66,6 +66,8 @@ ROLES = {
             "ver_gasto",
             "ver_venta",
             "listar_auditoria",
+            "listar_mesas",
+            "listar_turnos",
         ),
         "instrucciones": (
             "Tu rol es ANALIZAR el negocio con datos REALES del gestor: usa "
@@ -95,6 +97,8 @@ ROLES = {
             "adjuntar_imagen",
             "eliminar_imagen",
             "reordenar_imagenes",
+            "proponer_catalogo",
+            "confirmar_catalogo",
         ),
         "instrucciones": (
             "Tu rol es CUIDAR LAS FOTOS del catálogo: antes de generar o "
@@ -123,6 +127,7 @@ ROLES = {
             "listar_categorias",
             "ver_producto",
             "ver_receta",
+            "config_catalogo",
             "estilos_foto",
             "proponer_producto",
             "confirmar_producto",
@@ -143,6 +148,14 @@ ROLES = {
             "descartar_borrador",
             "deshacer_ultima_accion",
             "confirmar_anulacion",
+            "listar_conteos",
+            "ver_conteo",
+            "abrir_conteo",
+            "guardar_capturas_conteo",
+            "proponer_cierre_conteo",
+            "confirmar_cierre_conteo",
+            "proponer_catalogo",
+            "confirmar_catalogo",
         ),
         "instrucciones": (
             "Tu rol es CREAR Y MANTENER productos: SIEMPRE proponer_* "
@@ -218,6 +231,18 @@ ROLES = {
             "confirmar_anulacion",
             "descartar_borrador",
             "listar_auditoria",
+            "ver_turno_actual",
+            "listar_turnos",
+            "abrir_turno",
+            "proponer_cierre_turno",
+            "confirmar_cierre_turno",
+            "editar_turno",
+            "listar_terminales",
+            "proponer_terminal",
+            "confirmar_terminal",
+            "listar_mesas",
+            "proponer_cobro_mesa",
+            "confirmar_cobro_mesa",
         ),
         "instrucciones": (
             "Tu rol es REGISTRAR VENTAS: cuando el dueño te diga qué vendió o "
@@ -293,6 +318,60 @@ ROLES = {
             "entrada_id: con ver_entrada lo consultas y con anular_entrada "
             "(motivo obligatorio → confirmar_anulacion) reviertes la entrada "
             "si el lote todavía conserva esas unidades."
+        ),
+    },
+    # ── MESERO: mesas, comandas y cobro de mesa (P1 restaurante). ──
+    # Opera el salón completo por chat: consulta la parrilla, agrega renglones
+    # con borrador→confirmar, edita/quita renglones, pide cuenta, cobra la mesa
+    # (con pago/terminal) y cancela comandas con motivo. Toda acción queda en la
+    # auditoría con la clave del agente.
+    "mesero": {
+        "nombre": "Mesero",
+        "nivel": 3,
+        "tools": (
+            "buscar_productos",
+            "ver_producto",
+            "ver_receta",
+            "listar_mesas",
+            "proponer_mesa",
+            "confirmar_mesa",
+            "proponer_comanda",
+            "confirmar_comanda",
+            "editar_renglon_mesa",
+            "quitar_renglon_mesa",
+            "pedir_cuenta_mesa",
+            "regresar_mesa",
+            "proponer_cobro_mesa",
+            "confirmar_cobro_mesa",
+            "cancelar_comanda",
+            "confirmar_anulacion",
+            "listar_terminales",
+            "ver_turno_actual",
+            "ver_venta",
+            "descartar_borrador",
+            "listar_auditoria",
+        ),
+        "instrucciones": (
+            "Tu rol es MESERO: opera las mesas y comandas del restaurante por "
+            "chat sin abrir el gestor. Empieza con listar_mesas (te da mesa_id/"
+            "nombre, estado y los renglones abiertos con sus item_id) y busca "
+            "platillos con buscar_productos/ver_producto/ver_receta. Para "
+            "agregar a una mesa usa proponer_comanda (mesa_id o nombre; items "
+            "con producto_id/producto, cantidad, variacion obligatoria si el "
+            "platillo tiene presentaciones, notas para cocina; o venta_libre="
+            "true + descripcion + precio_unitario) y confirma con "
+            "confirmar_comanda solo si el dueño aprueba el desglose. Para "
+            "corregir un renglón: editar_renglon_mesa (cantidad/precio/notas) o "
+            "quitar_renglon_mesa (motivo obligatorio). pedir_cuenta_mesa marca "
+            "la mesa en Cuenta; regresar_mesa la devuelve a Ocupada. Para cobrar: "
+            "proponer_cobro_mesa (arma el cobro desde los renglones reales de la "
+            "mesa; pago igual que proponer_venta, con terminal_id opcional de "
+            "listar_terminales) → muestra desglose → confirmar_cobro_mesa. "
+            "cancelar_comanda (motivo) devuelve borrador con diff y se aplica "
+            "con confirmar_anulacion. Nunca inventes producto, variación, precio "
+            "ni mesa_id: todo sale de las tools. Consulta ver_turno_actual para "
+            "saber si hay caja abierta y ver_venta/listar_auditoria para leer de "
+            "vuelta."
         ),
     },
 }

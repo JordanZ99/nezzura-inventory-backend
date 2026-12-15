@@ -355,7 +355,18 @@ def config_catalogo(tenant_id: str) -> dict:
     try:
         filas = query(
             "SELECT titulo AS titulo, tema AS tema, fondo_color AS fondo_color, "
-            "relacion_imagen AS relacion_imagen "
+            "relacion_imagen AS relacion_imagen, "
+            "COALESCE(template, 'grid-clasico') AS template, "
+            "COALESCE(mostrar_precios, true) AS mostrar_precios, "
+            "COALESCE(mostrar_stock, true) AS mostrar_stock, "
+            "COALESCE(mostrar_categorias, true) AS mostrar_categorias, "
+            "COALESCE(agrupar_por_categoria, false) AS agrupar_por_categoria, "
+            "COALESCE(columnas_movil, 2) AS columnas_movil, "
+            "COALESCE(ocultar_agotados, false) AS ocultar_agotados, "
+            "COALESCE(activo, false) AS activo, "
+            "COALESCE(canasta_activada, false) AS canasta_activada, "
+            "COALESCE(canasta_destino, 'whatsapp') AS canasta_destino, "
+            "COALESCE(canasta_mensaje, '') AS canasta_mensaje "
             "FROM catalogo_config WHERE tenant_id = %s LIMIT 1",
             (tenant_id,),
         )
@@ -371,6 +382,17 @@ def config_catalogo(tenant_id: str) -> dict:
             "fondo_color": "",
             "relacion_imagen": "1:1",
             "orientacion": "cuadrada",
+            "template": "grid-clasico",
+            "mostrar_precios": True,
+            "mostrar_stock": True,
+            "mostrar_categorias": True,
+            "agrupar_por_categoria": False,
+            "columnas_movil": 2,
+            "ocultar_agotados": False,
+            "activo": False,
+            "canasta_activada": False,
+            "canasta_destino": "whatsapp",
+            "canasta_mensaje": "",
             "nota": "El negocio no configuró su catálogo todavía: usa fotos 1:1 (cuadradas).",
         }
 
@@ -385,10 +407,161 @@ def config_catalogo(tenant_id: str) -> dict:
         "fondo_color": str(cfg.get("fondo_color") or "").strip(),
         "relacion_imagen": relacion,
         "orientacion": "vertical (retrato)" if relacion == "4:5" else "cuadrada",
+        "template": str(cfg.get("template") or "grid-clasico"),
+        "mostrar_precios": bool(cfg.get("mostrar_precios")),
+        "mostrar_stock": bool(cfg.get("mostrar_stock")),
+        "mostrar_categorias": bool(cfg.get("mostrar_categorias")),
+        "agrupar_por_categoria": bool(cfg.get("agrupar_por_categoria")),
+        "columnas_movil": int(cfg.get("columnas_movil") or 2),
+        "ocultar_agotados": bool(cfg.get("ocultar_agotados")),
+        "activo": bool(cfg.get("activo")),
+        "canasta_activada": bool(cfg.get("canasta_activada")),
+        "canasta_destino": str(cfg.get("canasta_destino") or "whatsapp"),
+        "canasta_mensaje": str(cfg.get("canasta_mensaje") or ""),
         "nota": (
             "Genera o elige las fotos en esta proporción; adjuntar_imagen con "
             "encaje 'marco' ya rellena el borde hasta ella automáticamente."
         ),
+    }
+
+
+# ── Configuración del catálogo/carta por MCP (borrador → confirmar) ──────────
+
+_CAMPOS_CATALOGO = (
+    "template", "titulo", "subtitulo", "tema", "mostrar_precios", "mostrar_stock",
+    "mostrar_categorias", "agrupar_por_categoria", "columnas_movil",
+    "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
+    "canasta_destino", "canasta_mensaje",
+)
+_TEMPLATES = ("grid-clasico", "grid-card", "menu")
+_BOOLS_CATALOGO = (
+    "mostrar_precios", "mostrar_stock", "mostrar_categorias",
+    "agrupar_por_categoria", "ocultar_agotados", "activo", "canasta_activada",
+)
+
+
+def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
+    if not isinstance(cambios, dict) or not cambios:
+        return None, "Envía al menos un campo a cambiar de la configuración del catálogo."
+    desconocidos = set(cambios) - set(_CAMPOS_CATALOGO)
+    if desconocidos:
+        return None, (
+            f"Campos no editables del catálogo: {', '.join(sorted(desconocidos))}. "
+            f"Permitidos: {', '.join(_CAMPOS_CATALOGO)}."
+        )
+    out: dict = {}
+    for k, v in cambios.items():
+        if k == "template":
+            t = str(v or "").strip()
+            if t not in _TEMPLATES:
+                return None, f"Template inválido: '{t}'. Usa {', '.join(_TEMPLATES)} ('menu' = carta)."
+            out[k] = t
+        elif k in _BOOLS_CATALOGO:
+            out[k] = bool(v)
+        elif k == "columnas_movil":
+            if v not in (1, 2):
+                return None, "columnas_movil debe ser 1 o 2."
+            out[k] = int(v)
+        elif k == "relacion_imagen":
+            r = str(v or "").strip()
+            if r not in ("1:1", "4:5"):
+                return None, "relacion_imagen debe ser '1:1' o '4:5'."
+            out[k] = r
+        elif k == "canasta_destino":
+            d = str(v or "").strip()
+            if d not in ("whatsapp", "instagram"):
+                return None, "canasta_destino debe ser 'whatsapp' o 'instagram'."
+            out[k] = d
+        elif k in ("titulo", "subtitulo", "tema"):
+            s = str(v if v is not None else "").strip()
+            if len(s) > (120 if k == "titulo" else 200):
+                return None, f"'{k}' es demasiado largo."
+            out[k] = s
+        elif k == "canasta_mensaje":
+            s = str(v if v is not None else "").strip()
+            if len(s) > 300:
+                return None, "canasta_mensaje no puede pasar de 300 caracteres."
+            out[k] = s
+    return out, None
+
+
+def proponer_catalogo(tenant_id: str, clave_id: int, cambios: dict) -> dict:
+    """Valida cambios de la configuración del catálogo/carta y guarda borrador."""
+    from database import mcp_borradores
+    from database.catalogo import obtener_config
+
+    limpios, err = _validar_cambios_catalogo(cambios)
+    if err:
+        return {"error": err, "codigo": "CAMBIO_INVALIDO"}
+    actual = obtener_config(tenant_id) or {}
+    diff = {}
+    for k, v in limpios.items():
+        antes = actual.get(k)
+        if k in _BOOLS_CATALOGO:
+            antes = bool(antes)
+        elif k == "columnas_movil":
+            antes = int(antes or 2)
+        elif antes is None:
+            antes = ""
+        if antes != v:
+            diff[k] = [antes, v]
+    if not diff:
+        return {"error": "Nada que cambiar: los valores nuevos son iguales a los actuales."}
+    borrador = mcp_borradores.crear_borrador(tenant_id, clave_id, {
+        "tipo": "editar_catalogo",
+        "cambios": limpios,
+    })
+    resumen_diff = " | ".join(f"{k}: {a} → {b}" for k, (a, b) in diff.items())
+    return {
+        "borrador_id": borrador["token"],
+        "expira_minutos": mcp_borradores.TTL_MINUTOS,
+        "tipo": "editar_catalogo",
+        "cambios_propuestos": diff,
+        "resumen": f"Configuración del catálogo/carta: {resumen_diff}",
+        "siguiente_paso": (
+            "Nada se ha cambiado todavía. Muestra el diff al dueño y, solo si "
+            "aprueba, llama confirmar_catalogo con este borrador_id."
+        ),
+    }
+
+
+def confirmar_catalogo(tenant_id: str, clave_id: int, datos: dict) -> dict:
+    from database.catalogo import actualizar_config, obtener_config
+
+    if datos.get("tipo") != "editar_catalogo":
+        return {"error": "Este borrador no es de configuración del catálogo (editar_catalogo).",
+                "codigo": "BORRADOR_INVALIDO"}
+    cambios = datos.get("cambios") or {}
+    r = actualizar_config(cambios, tenant_id)
+    if not r.get("ok"):
+        return {"error": r.get("mensaje") or "No se pudo actualizar el catálogo.",
+                "codigo": "CATALOGO_NO_ACTUALIZADO"}
+    cfg = obtener_config(tenant_id) or {}
+    try:
+        registrar_actividad(
+            tenant_id, "producto", "catalogo", "editar",
+            resumen="El agente IA actualizó la configuración del catálogo/carta",
+            entidad_id=cfg.get("id"),
+            detalle={"origen": "agente_ia", "cambios": cambios},
+            clave_id=clave_id,
+        )
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "id": str(cfg.get("id")) if cfg.get("id") else None,
+        "estado": "actualizado",
+        "config": {
+            "template": cfg.get("template"),
+            "titulo": cfg.get("titulo"),
+            "mostrar_precios": cfg.get("mostrar_precios"),
+            "mostrar_stock": cfg.get("mostrar_stock"),
+            "agrupar_por_categoria": cfg.get("agrupar_por_categoria"),
+            "activo": cfg.get("activo"),
+            "canasta_activada": cfg.get("canasta_activada"),
+            "canasta_destino": cfg.get("canasta_destino"),
+        },
+        "cambios": cambios,
     }
 
 

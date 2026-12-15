@@ -56,7 +56,7 @@ def ventas_recientes(
     tenant_id: str, periodo: str = "30dias", pagina: int = 1, limite: int = 20,
     con_costos: bool = False, texto: str = "", desde: str = "", hasta: str = "",
     monto_min: float | None = None, monto_max: float | None = None,
-    incluir_anuladas: bool = False,
+    incluir_anuladas: bool = False, mesa: str = "",
 ) -> dict:
     """
     Venta por venta, la más nueva primero, con filtros opcionales de texto
@@ -104,12 +104,16 @@ def ventas_recientes(
     if monto_max is not None:
         filtros.append("v.Total_Venta <= %s")
         params.append(float(monto_max))
+    if mesa and mesa.strip():
+        filtros.append("o.mesa_nombre ILIKE %s")
+        params.append(f"%{mesa.strip()}%")
     where = " AND ".join(filtros)
+    join_orden = "LEFT JOIN ordenes o ON o.id = v.orden_id AND o.tenant_id = v.tenant_id"
 
     # La columna Estado es minúscula en producción; el replace de arriba la
     # normaliza (estado → v.Estado) sin romper el literal 'Inactivo'.
     total = query(
-        f"SELECT COUNT(*) AS c FROM ventas v WHERE {where}",
+        f"SELECT COUNT(*) AS c FROM ventas v {join_orden} WHERE {where}",
         tuple(params),
     )[0]["c"]
 
@@ -121,8 +125,10 @@ def ventas_recientes(
                v.Producto AS producto, v.Cantidad AS cantidad,
                v.Precio_Real AS precio_real, v.Total_Venta AS total,
                {cols_costo}
-               v.estado, v.tipo_producto, v.variacion, v.descripcion
+               v.estado, v.tipo_producto, v.variacion, v.descripcion,
+               o.mesa_id, o.mesa_nombre
         FROM ventas v
+        {join_orden}
         WHERE {where}
         ORDER BY v.fecha_ts DESC, v.id DESC
         LIMIT %s OFFSET %s
@@ -154,6 +160,9 @@ def ventas_recientes(
             item["estado"] = f.get("estado")
             if f.get("descripcion"):
                 item["descripcion"] = f.get("descripcion")
+        if f.get("mesa_nombre"):
+            item["mesa"] = f.get("mesa_nombre")
+            item["mesa_id"] = str(f["mesa_id"]) if f.get("mesa_id") else None
         ventas.append(item)
 
     return {
@@ -219,7 +228,7 @@ def ver_venta(tenant_id: str, venta_id: int, con_costos: bool = False) -> dict:
         item["ganancia"] = _num(f.get("ganancia"))
     if f.get("orden_id"):
         orden = query(
-            "SELECT estado, total, metodo_pago, pagos FROM ordenes "
+            "SELECT estado, total, metodo_pago, pagos, mesa_id, mesa_nombre FROM ordenes "
             "WHERE id = %s::uuid AND tenant_id = %s",
             (f["orden_id"], tenant_id),
         )
@@ -227,6 +236,9 @@ def ver_venta(tenant_id: str, venta_id: int, con_costos: bool = False) -> dict:
             item["ticket_estado"] = orden[0].get("estado")
             item["ticket_total"] = _num(orden[0].get("total"))
             item["metodo_pago"] = orden[0].get("metodo_pago")
+            if orden[0].get("mesa_nombre"):
+                item["mesa"] = orden[0].get("mesa_nombre")
+                item["mesa_id"] = str(orden[0]["mesa_id"]) if orden[0].get("mesa_id") else None
     return item
 
 
