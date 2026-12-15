@@ -4,7 +4,7 @@
 # top_vendidos. Cierran lo que el análisis agregado no da: la lista venta por
 # venta ("qué se vendió ayer") y el ranking ("qué repetir").
 #
-# Reutiliza los aliases de periodo y el chequeo de plan Plus del motor de
+# Reutiliza los aliases de periodo y el rango del motor de
 # análisis (database/mcp_analisis.py): mismas reglas, mismo mensaje de error.
 #
 # Privacidad (migrations/068): el costo unitario y la ganancia de CADA venta
@@ -17,7 +17,6 @@ from database import mcp_analisis
 from database.analitica import _ACTIVO
 from database.conexion import query
 from database.helpers import ventana_ts_de_rango, zona_tenant
-from database.imagenes import _get_tenant_plan
 
 _TOPE_PAGINA = 50
 
@@ -37,9 +36,7 @@ def _stock(valor) -> float:
 
 
 def _ventana(tenant_id: str, periodo: str) -> tuple:
-    """(desde_ts, hasta_ts) del periodo normalizado. Exige plan Plus."""
-    if _get_tenant_plan(tenant_id) != "plus":
-        raise ValueError("El análisis del negocio es exclusivo del plan Plus.")
+    """(desde_ts, hasta_ts) del periodo normalizado."""
     periodo = mcp_analisis._normalizar_periodo(periodo)
     if periodo not in mcp_analisis.PERIODOS:
         raise ValueError(

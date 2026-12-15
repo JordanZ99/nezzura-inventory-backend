@@ -11,7 +11,7 @@
 #
 # El campo `nivel` NO desaparece: se DERIVA de los roles (máx) porque sigue
 # siendo la llave de los rate limits (database/mcp_claves.py) y del permiso
-# 'ver costos' (068). Las tools de análisis siguen requiriendo plan Plus
+# 'ver costos' (068). Las tools de análisis están disponibles en todos los planes
 # (se valida en la capa de datos, igual que antes).
 #
 # Por qué NO alternar toolsets en runtime: el cliente (Muse) cachea tools/list
@@ -49,7 +49,7 @@ ROLES = {
             "uno, explícalo y ofrece publicar sus ingredientes por separado."
         ),
     },
-    # ── ANALISTA: cómo va el negocio (antes nivel 2, requiere plan Plus).
+    # ── ANALISTA: cómo va el negocio.
     "analista": {
         "nombre": "Analista",
         "nivel": 2,

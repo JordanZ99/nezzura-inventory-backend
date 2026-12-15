@@ -1,8 +1,8 @@
 # ==============================================================================
 # backend/routers/analitica.py
 # Análisis Inteligente: reporte determinista del negocio del tenant.
-# Exclusivo del plan Plus. Solo lectura. El período sigue ?desde/?hasta/?todo,
-# igual que /stats.
+# Disponible para todos los planes (el plan solo limita uso, no funciones).
+# Solo lectura. El período sigue ?desde/?hasta/?todo, igual que /stats.
 # ==============================================================================
 
 from typing import Optional
@@ -12,7 +12,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from analisis.reglas import evaluar
 from database.analitica import generar
 from database.helpers import resolver_rango_q, ventana_ts_de_rango
-from database.imagenes import _get_tenant_plan
 from dependencies import get_tenant_id
 
 router = APIRouter(prefix="/analitica", tags=["Análisis Inteligente"])
@@ -25,12 +24,7 @@ def resumen(
     todo: bool = False,
     tenant_id: str = Depends(get_tenant_id),
 ):
-    """Métricas + hallazgos del período. 403 si el plan no es Plus."""
-    if _get_tenant_plan(tenant_id) != "plus":
-        raise HTTPException(
-            status_code=403,
-            detail="El Análisis Inteligente es exclusivo del plan Plus.",
-        )
+    """Métricas + hallazgos del período."""
     if todo:
         desde_d, hasta_d = None, None
     else:

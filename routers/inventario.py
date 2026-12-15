@@ -270,7 +270,7 @@ def editar_producto(producto: str, data: ActualizarProducto, tenant_id: str = De
         precio_servicio=data.precio_servicio
     )
 
-    # ── Sincronizar la foto principal con la galería (plan Plus) y borrar la
+    # ── Sincronizar la foto principal con la galería y borrar la
     # foto anterior SOLO si cambió y quedó huérfana ── (todo en database/imagenes.py)
     sincronizar_imagenes_tras_editar_producto(
         producto, resultado, (data.imagen or "").strip(), old_url, tenant_id
@@ -432,9 +432,9 @@ def borrar_material_endpoint(receta_id: int, tenant_id: str = Depends(get_tenant
 
 
 # =============================================================================
-# ── GALERÍA DE IMÁGENES (Plan Plus) ──────────────────────────────────────────
-# Los tenants con plan "plus" pueden subir hasta 5 imágenes adicionales
-# por producto. La imagen principal sigue en productos.imagen (Cloudinary).
+# ── GALERÍA DE IMÁGENES ─────────────────────────────────────────────────────
+# Todos los planes pueden subir hasta 5 imágenes adicionales por producto.
+# La imagen principal sigue en productos.imagen (Cloudinary).
 # Las imágenes extra viven en la tabla producto_imagenes.
 # =============================================================================
 
@@ -442,8 +442,7 @@ def borrar_material_endpoint(receta_id: int, tenant_id: str = Depends(get_tenant
 def listar_imagenes_producto(producto: str, tenant_id: str = Depends(get_tenant_id)):
     """
     Devuelve la galería completa de imágenes de un producto.
-    Para Plan Plus: hasta 5 imágenes unificadas (la orden 1 es la principal).
-    Para Plan básico: devuelve una lista vacía (el frontend usa ImagePicker simple).
+    Hasta 5 imágenes unificadas (la orden 1 es la principal).
     """
     try:
         return listar_imagenes_dominio(producto, tenant_id)
@@ -459,7 +458,7 @@ async def subir_imagen_extra(
     tenant_id: str = Depends(get_tenant_id)
 ):
     """
-    Sube una imagen a la galería de un producto (Plan Plus).
+    Sube una imagen a la galería de un producto.
     - Si orden_target es None: añade una imagen nueva (siguiente slot disponible).
     - Si orden_target es 1-5: reemplaza la imagen en esa posición (borra la anterior de Cloudinary).
     Máximo 5 imágenes por producto.
@@ -475,7 +474,7 @@ async def subir_imagen_extra(
 @router.delete("/imagenes/{imagen_id}")
 def eliminar_imagen_extra(imagen_id: int, tenant_id: str = Depends(get_tenant_id)):
     """
-    Elimina una imagen de la galería de un producto (Plan Plus).
+    Elimina una imagen de la galería de un producto.
     - Borra la imagen de Cloudinary.
     - Si era la orden 1 (principal), promueve la siguiente imagen a principal
       y sincroniza productos.imagen.
@@ -490,7 +489,7 @@ def eliminar_imagen_extra(imagen_id: int, tenant_id: str = Depends(get_tenant_id
 @router.patch("/imagenes/{producto}/reordenar")
 def reordenar_imagenes(producto: str, data: ReordenarImagenes, tenant_id: str = Depends(get_tenant_id)):
     """
-    Reordena las imágenes de la galería de un producto (Plan Plus).
+    Reordena las imágenes de la galería de un producto.
     Recibe un array de IDs en el nuevo orden (posición 0 = orden 1 = principal).
     El backend asigna orden 1, 2, 3... secuencialmente según el orden del array.
     Si el ID en orden 1 es diferente al anterior, actualiza productos.imagen

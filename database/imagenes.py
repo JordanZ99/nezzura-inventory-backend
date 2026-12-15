@@ -1,6 +1,6 @@
 # ==============================================================================
 # backend/database/imagenes.py
-# Capa de imágenes: integración con Cloudinary y lógica de la galería (Plan Plus).
+# Capa de imágenes: integración con Cloudinary y lógica de la galería para todos los planes.
 #
 # Refactor de routers/inventario.py (Fase 1/2): la capa de Cloudinary y los
 # helpers de imágenes viven aquí, fuera del router. El router mapea los dicts
@@ -397,23 +397,6 @@ def _sincronizar_principal_galeria(producto_id: int, nueva_url: str, tenant_id: 
         )
 
 
-def _get_tenant_plan(tenant_id: str) -> str:
-    """
-    Helper interno: obtiene el plan del tenant desde la tabla tenants.
-    Devuelve 'basico' por defecto si el tenant no tiene plan asignado
-    o si ocurre algún error consultando la base de datos.
-    Esto nunca debe bloquear la app — si falla, se asume plan básico
-    (menos privilegios) por seguridad.
-    """
-    try:
-        resultado = query("SELECT plan FROM tenants WHERE id = %s", (tenant_id,))
-        if resultado and resultado[0].get("plan"):
-            return resultado[0]["plan"]
-    except Exception as e:
-        print(f"Error obteniendo plan del tenant: {e}")
-    return "basico"
-
-
 def _get_producto_id(producto_nombre: str, tenant_id: str) -> int:
     """
     Helper interno: obtiene el ID numérico de un producto por su nombre.
@@ -601,8 +584,7 @@ def borrar_imagen_url(url: str, tenant_id: str) -> dict:
 def listar_imagenes_producto(producto: str, tenant_id: str) -> list:
     """
     Devuelve la galería completa de imágenes de un producto.
-    Para Plan Plus: hasta 5 imágenes unificadas (la orden 1 es la principal).
-    Para Plan básico: devuelve una lista vacía (el frontend usa ImagePicker simple).
+    Hasta 5 imágenes unificadas (la orden 1 es la principal).
 
     READ-REPAIR: productos creados antes del sistema de galería pueden tener
     la foto principal SOLO en productos.imagen, sin fila en producto_imagenes.
@@ -619,31 +601,30 @@ def listar_imagenes_producto(producto: str, tenant_id: str) -> list:
         (producto_id, tenant_id)
     )
     try:
-        if _get_tenant_plan(tenant_id) == "plus":
-            # Alias `AS imagen`: la clave del dict viene en minúscula
-            # (PostgreSQL folda `Imagen` → "imagen"). Sin el alias, el repair
-            # nunca detectaba la principal y quedaba como código muerto.
-            fila_prod = query(
-                "SELECT Imagen AS imagen FROM productos WHERE id = %s AND tenant_id = %s",
-                (producto_id, tenant_id)
-            )
-            principal = (fila_prod[0].get("imagen") or "").strip() if fila_prod else ""
-            tiene_principal = bool(principal) and principal != "No hay foto"
-            en_galeria = any(r.get("url") == principal for r in resultado)
-            if tiene_principal and not en_galeria:
-                fila1 = next((r for r in resultado if r.get("orden") == 1), None)
-                if fila1 is None:
-                    execute(
-                        "INSERT INTO producto_imagenes (producto_id, tenant_id, url, orden) "
-                        "VALUES (%s, %s, %s, 1)",
-                        (producto_id, tenant_id, principal)
-                    )
-                    resultado = query(
-                        "SELECT id, url, orden FROM producto_imagenes "
-                        "WHERE producto_id = %s AND tenant_id = %s "
-                        "ORDER BY orden ASC",
-                        (producto_id, tenant_id)
-                    )
+        # Alias `AS imagen`: la clave del dict viene en minúscula
+        # (PostgreSQL folda `Imagen` → "imagen"). Sin el alias, el repair
+        # nunca detectaba la principal y quedaba como código muerto.
+        fila_prod = query(
+            "SELECT Imagen AS imagen FROM productos WHERE id = %s AND tenant_id = %s",
+            (producto_id, tenant_id)
+        )
+        principal = (fila_prod[0].get("imagen") or "").strip() if fila_prod else ""
+        tiene_principal = bool(principal) and principal != "No hay foto"
+        en_galeria = any(r.get("url") == principal for r in resultado)
+        if tiene_principal and not en_galeria:
+            fila1 = next((r for r in resultado if r.get("orden") == 1), None)
+            if fila1 is None:
+                execute(
+                    "INSERT INTO producto_imagenes (producto_id, tenant_id, url, orden) "
+                    "VALUES (%s, %s, %s, 1)",
+                    (producto_id, tenant_id, principal)
+                )
+                resultado = query(
+                    "SELECT id, url, orden FROM producto_imagenes "
+                    "WHERE producto_id = %s AND tenant_id = %s "
+                    "ORDER BY orden ASC",
+                    (producto_id, tenant_id)
+                )
     except Exception as e:
         # El repair es best-effort: si falla, se devuelve la galería sin reparar
         print(f"Error reparando el desync de la principal en la galería: {e}")
@@ -652,16 +633,12 @@ def listar_imagenes_producto(producto: str, tenant_id: str) -> list:
 
 def subir_imagen_extra(producto: str, contents: bytes, orden_target, tenant_id: str) -> dict:
     """
-    Sube una imagen a la galería de un producto (Plan Plus).
+    Sube una imagen a la galería de un producto.
     - Si orden_target es None: añade una imagen nueva (siguiente slot disponible).
     - Si orden_target es 1-5: reemplaza la imagen en esa posición (borra la anterior de Cloudinary).
     Máximo 5 imágenes por producto.
     La orden 1 se sincroniza automáticamente con productos.imagen.
     """
-    # 1. Validar plan plus
-    plan = _get_tenant_plan(tenant_id)
-    if plan != "plus":
-        return {"ok": False, "status": 403, "mensaje": "La galería de imágenes es exclusiva del plan Plus."}
 
     # 2. Obtener el ID del producto
     try:
@@ -870,16 +847,12 @@ def subir_imagen_extra(producto: str, contents: bytes, orden_target, tenant_id: 
 
 def eliminar_imagen_extra(imagen_id: int, tenant_id: str) -> dict:
     """
-    Elimina una imagen de la galería de un producto (Plan Plus).
+    Elimina una imagen de la galería de un producto.
     - Borra la imagen de Cloudinary.
     - Si era la orden 1 (principal), promueve la siguiente imagen a principal
       y sincroniza productos.imagen.
     - Reordena las imágenes restantes para que no quien huecos.
     """
-    # 1. Validar plan plus
-    plan = _get_tenant_plan(tenant_id)
-    if plan != "plus":
-        return {"ok": False, "status": 403, "mensaje": "La gestión de galería es exclusiva del plan Plus."}
 
     # 2. Obtener la imagen antes de borrar
     resultado = query(
@@ -954,7 +927,7 @@ def quitar_foto_principal(producto_id: int, tenant_id: str) -> dict:
     Elimina la foto PRINCIPAL de un producto (la que ve el catálogo público).
     Usada por el conector MCP (eliminar_imagen con destino='principal').
 
-    - Plan Plus con fila orden 1 → la principal es UNA fila de la galería:
+    - Con fila orden 1 → la principal es UNA fila de la galería:
       eliminar_imagen_extra la borra, promueve la siguiente a principal y
       sincroniza productos.imagen.
     - Sin fila orden 1 (plan básico o desync pre-galería): promueve la
@@ -970,7 +943,7 @@ def quitar_foto_principal(producto_id: int, tenant_id: str) -> dict:
         (producto_id, tenant_id),
     )
     if fila1:
-        # Plan Plus: la principal vive como fila orden 1 de la galería.
+        # La principal vive como fila orden 1 de la galería.
         return eliminar_imagen_extra(fila1[0]["id"], tenant_id)
 
     filas = query(
@@ -1022,16 +995,12 @@ def quitar_foto_principal(producto_id: int, tenant_id: str) -> dict:
 
 def reordenar_imagenes(producto: str, ids: list, tenant_id: str) -> dict:
     """
-    Reordena las imágenes de la galería de un producto (Plan Plus).
+    Reordena las imágenes de la galería de un producto.
     Recibe un array de IDs en el nuevo orden (posición 0 = orden 1 = principal).
     El backend asigna orden 1, 2, 3... secuencialmente según el orden del array.
     Si el ID en orden 1 es diferente al anterior, actualiza productos.imagen
     automáticamente con la URL de la nueva imagen principal.
     """
-    # 1. Validar plan plus
-    plan = _get_tenant_plan(tenant_id)
-    if plan != "plus":
-        return {"ok": False, "status": 403, "mensaje": "La gestión de galería es exclusiva del plan Plus."}
 
     if not ids:
         return {"ok": False, "status": 400, "mensaje": "El array de IDs no puede estar vacío"}
@@ -1230,7 +1199,7 @@ def sincronizar_imagenes_tras_editar_producto(
     movido desde routers/inventario.py. Todo best-effort: un fallo aquí no rompe
     el guardado del producto.
 
-    1. Sincroniza la foto principal con la galería (plan Plus): la principal
+    1. Sincroniza la foto principal con la galería para todos los planes: la principal
        vive en productos.imagen y también debe reflejarse en producto_imagenes
        (orden 1); así el editor la ve como una foto con id y el reordenamiento
        no la pisa con una URL vieja.
@@ -1240,13 +1209,12 @@ def sincronizar_imagenes_tras_editar_producto(
        clase de fotos rotas del catálogo público).
     """
     try:
-        if _get_tenant_plan(tenant_id) == "plus":
-            fila_id = query(
-                "SELECT id FROM productos WHERE Producto = %s AND tenant_id = %s",
-                (producto_resultado.get("producto") or producto_original, tenant_id)
-            )
-            if fila_id:
-                _sincronizar_principal_galeria(fila_id[0]["id"], nueva_img, tenant_id)
+        fila_id = query(
+            "SELECT id FROM productos WHERE Producto = %s AND tenant_id = %s",
+            (producto_resultado.get("producto") or producto_original, tenant_id)
+        )
+        if fila_id:
+            _sincronizar_principal_galeria(fila_id[0]["id"], nueva_img, tenant_id)
     except Exception as e:
         print(f"Error sincronizando foto principal con la galería: {e}")
 
@@ -1261,7 +1229,7 @@ def asignar_foto_principal(producto_id: int, url: str, tenant_id: str) -> dict:
     endpoint de upload (que SOLO sube a Cloudinary y devuelve la ruta, nunca
     escribe la BD). Este paso:
       1. Guarda la URL en productos.imagen (el resultado real: {"ok": True/False}).
-      2. Best-effort: la refleja en la galería (plan Plus, orden 1).
+      2. Best-effort: la refleja en la galería (orden 1).
       3. Best-effort: borra la foto anterior de Cloudinary SOLO si quedó
          huérfana (ya no referenciada en ninguna tabla del tenant).
 
@@ -1293,8 +1261,7 @@ def asignar_foto_principal(producto_id: int, url: str, tenant_id: str) -> dict:
     # Best-effort (mismo espíritu que sincronizar_imagenes_tras_editar_producto):
     # un fallo aquí no deshace el guardado, solo deja trabajo pendiente de sync.
     try:
-        if _get_tenant_plan(tenant_id) == "plus":
-            _sincronizar_principal_galeria(producto_id, url, tenant_id)
+        _sincronizar_principal_galeria(producto_id, url, tenant_id)
     except Exception as e:
         print(f"Error sincronizando la foto principal con la galería: {e}")
 

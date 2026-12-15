@@ -12,7 +12,7 @@
 # ROLES (el dueño elige al crear la clave, con toggles en el gestor — 081;
 # muse/roles.py es la fuente única de verdad; el nivel se deriva del máximo):
 #   "publicador"  → catálogo para publicar en redes/Marketplace (4 tools).
-#   "analista"    → + análisis del negocio con datos REALES (6 tools, plan Plus).
+#   "analista"    → + análisis del negocio con datos REALES (6 tools).
 #   "disenador"   → fotos: adjuntar/encajar/eliminar/reordenar y ver la config
 #                   del catálogo (8 tools).
 #   "inventario"  → + crear y editar productos (y la RECETA de los compuestos)
@@ -371,7 +371,7 @@ def ventas_recientes(periodo: str = "30dias", pagina: int = 1, limite: int = 20)
     ('mes', '30dias' default, '90dias' o 'todo'). Cada venta: fecha, producto,
     cantidad, precio unitario y total. Paginado (máx. 50): itera con 'pagina'.
     Úsalo para "qué se vendió ayer" o revisar registros. Requiere rol Analista
-    y plan Plus. Con permiso 'ver costos' añade costo_unitario y ganancia
+    y Con permiso 'ver costos' añade costo_unitario y ganancia
     (internos)."""
     permiso = _requiere_permiso("ventas_recientes")
     if permiso:
@@ -395,7 +395,7 @@ def top_vendidos(periodo: str = "30dias", limite: int = 10) -> dict:
     'por_agotarse'). Cada fila es producto + variación: una talla chica y una
     grande salen separadas, con el stock de su talla ('variacion' null = sin
     tallas). Úsalo para decir qué repetir o reponer. Requiere rol Analista y
-    plan Plus. Con permiso 'ver costos' añade costo_unitario y margen
+    Con permiso 'ver costos' añade costo_unitario y margen
     (internos)."""
     permiso = _requiere_permiso("top_vendidos")
     if permiso:
@@ -420,7 +420,7 @@ def resumen_negocio(periodo: str = "mes") -> dict:
     actual, default), '30dias', '90dias' o 'todo'. 'rango_analizado' son los
     días CON ventas dentro de la ventana; 'rango_solicitado' es la ventana
     completa. Sin ventas las métricas van en 0: dilo como "no hay registros del
-    periodo". Requiere rol Analista y plan Plus."""
+    periodo". Requiere rol Analista."""
     permiso = _requiere_permiso("resumen_negocio")
     if permiso:
         return permiso
@@ -442,7 +442,7 @@ def hallazgos_inteligentes(tipo: str = "todos", periodo: str = "mes") -> dict:
     bajos, gastos sin confirmar, días de concentración de ventas. Son
     cálculos, no opiniones. 'tipo': 'todos', 'dinero' (márgenes y gastos),
     'stock' o 'ventas'. 'periodo' igual que resumen_negocio ('mes' default).
-    Úsalo para dar consejos concretos. Requiere rol Analista y plan Plus."""
+    Úsalo para dar consejos concretos. Requiere rol Analista."""
     permiso = _requiere_permiso("hallazgos_inteligentes")
     if permiso:
         return permiso
@@ -1081,7 +1081,7 @@ def adjuntar_imagen(
     - producto_id: el id del producto (de buscar_productos o listar_productos).
     - imagen_base64: archivo en base64 o data URL. El gestor la reduce solo.
     - destino: 'principal' (default, reemplaza la principal) o 'galeria' (foto
-      extra; plan Plus, máx. 5 fotos).
+      extra; máx. 5 fotos).
     - encaje: 'marco' (default: imagen completa rellenando hasta la proporción
       del catálogo; RECOMENDADO), 'recorte' (llena recortando el centro) o
       'libre' (sin marco, tal cual).
@@ -1174,7 +1174,7 @@ def eliminar_imagen(producto_id: int, imagen_id: int | None = None, destino: str
 @_tool(CONFIRMACION)
 def reordenar_imagenes(producto_id: int, orden_ids: list[int]) -> dict:
     """Reordena las fotos de la galería de un producto (producto_id; rol
-    Diseñador, plan Plus). Recibe en 'orden_ids' TODOS los ids (fotos.galeria de
+    Diseñador). Recibe en 'orden_ids' TODOS los ids (fotos.galeria de
     datos_para_publicar) en el orden nuevo: la PRIMERA pasa a ser la foto
     principal. Úsala cuando digan "que esta sea la principal" o "pon esta
     primero"."""

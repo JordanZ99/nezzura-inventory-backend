@@ -24,7 +24,6 @@ from datetime import date, timedelta
 from analisis.reglas import evaluar
 from database.analitica import generar
 from database.helpers import ventana_ts_de_rango, hoy_negocio
-from database.imagenes import _get_tenant_plan
 
 # Periodos que aceptan los tools (nombres pensados para un agente IA).
 # Se normalizan con _normalizar_periodo: el agente puede escribir variantes
@@ -86,10 +85,7 @@ _lock = threading.Lock()
 
 
 def _analisis_completo(tenant_id: str, periodo: str) -> dict:
-    """generar() + evaluar() con caché TTL. Lanza ValueError si el plan no es Plus."""
-    if _get_tenant_plan(tenant_id) != "plus":
-        raise ValueError("El Análisis Inteligente es exclusivo del plan Plus.")
-
+    """generar() + evaluar() con caché TTL."""
     periodo = _normalizar_periodo(periodo)
     if periodo not in PERIODOS:
         raise ValueError(

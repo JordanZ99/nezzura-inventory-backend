@@ -18,7 +18,7 @@
 #      letterbox-ea la foto contra el fondo del tema y se ven franjas raras.
 #   4. Reutiliza el pipeline REAL de subida (database/imagenes.py):
 #      subir_foto() para la principal y subir_imagen_extra() para la galería
-#      (plan Plus), que ya validan magic bytes, cuota de almacenamiento (071),
+#      que ya validan magic bytes, cuota de almacenamiento (071),
 #      límite de 5 fotos y sincronizan productos.imagen con la galería.
 #   5. Cada adjunto queda en el Historial con origen 'agente_ia'.
 #
@@ -253,7 +253,7 @@ def adjuntar(
     """
     Adjunta una imagen (base64) a un producto. destino:
       - 'principal' → reemplaza/asigna la foto principal (productos.imagen).
-      - 'galeria'   → agrega una imagen extra (plan Plus, máx. 5 fotos).
+      - 'galeria'   → agrega una imagen extra (máx. 5 fotos).
     encaje:
       - 'marco' (default) → la imagen COMPLETA rellenando el lado corto con
         'fondo' (blanco/negro/rojo) hasta la proporción del catálogo del
@@ -483,10 +483,10 @@ def eliminar(tenant_id: str, producto_id, imagen_id, destino) -> dict:
 
 def reordenar(tenant_id: str, producto_id, orden_ids) -> dict:
     """
-    Reordena la galería de un producto (rol Diseñador, plan Plus). orden_ids
+    Reordena la galería de un producto (rol Diseñador). orden_ids
     es el array COMPLETO de ids en el nuevo orden: el primero pasa a ser la
     foto principal. Delega en imagenes.reordenar_imagenes, que ya valida el
-    plan Plus y que todos los ids pertenezcan al producto y tenant.
+    que todos los ids pertenezcan al producto y tenant.
     """
     try:
         producto_id = int(producto_id)
