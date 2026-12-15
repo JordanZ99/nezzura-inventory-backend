@@ -15,9 +15,8 @@ from psycopg2.errors import UndefinedTable
 
 from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
-from database.licencias import validar_config_licencias
 from dependencies import get_tenant_id
-from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, licencias, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes
+from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes
 from muse.server import app_mcp, servidor
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -26,10 +25,6 @@ from muse.server import app_mcp, servidor
 # los session managers del transporte streamable HTTP arranquen).
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Configuración de seguridad ANTES de tocar la base: un LICENSE_SECRET
-    # ausente o corto en producción debe tumbar el arranque (y el deploy), no
-    # descubrirse cuando un dispositivo recibe un 401 sin explicación.
-    validar_config_licencias()
     # Crear tablas al arrancar si no existen (cada deploy reinicia el
     # servicio, así que las migraciones corren en el arranque, no por-request)
     inicializar_db()
@@ -153,7 +148,6 @@ app.include_router(planes_clientes.router)
 app.include_router(ordenes.router)
 app.include_router(actividad.router)
 app.include_router(analitica.router)
-app.include_router(licencias.router)
 app.include_router(catalogo_publicado.router)
 app.include_router(sync.router)
 app.include_router(almacenamiento.router)

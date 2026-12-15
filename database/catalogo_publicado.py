@@ -1,13 +1,13 @@
 # ==============================================================================
 # backend/database/catalogo_publicado.py
-# Snapshot del catálogo publicado desde el Modo Local (migración 069).
+# Snapshot del catálogo publicado desde el modo offline (migración 069).
 #
-# Los tenants del plan local no tienen datos en la nube: su catálogo público
-# vive aquí, en filas subidas por DELTA desde el dispositivo (solo filas que
-# cambiaron; borrados llegan con data=None). La lectura la hace
-# database/catalogo.py (obtener_catalogo_publico) al detectar snapshot.
+# El catálogo público puede vivir aquí, en filas subidas por DELTA desde el
+# dispositivo (solo filas que cambiaron; borrados llegan con data=None). La
+# lectura la hace database/catalogo.py (obtener_catalogo_publico) al detectar
+# snapshot.
 #
-# El tenant_id SIEMPRE sale del JWT de licencia (guard en el router) —
+# El tenant_id SIEMPRE sale del JWT de Supabase (guard en el router) —
 # nunca del body.
 # ==============================================================================
 
@@ -29,7 +29,16 @@ from database.catalogo_esquema import (
     normalizar_fila_publicada,
     validar_fila_delta,
 )
-from database.licencias import ErrorLicencia
+
+
+class ErrorFotoCatalogo(Exception):
+    """Error de una subida de foto del catálogo: status HTTP + código para el cliente."""
+
+    def __init__(self, status: int, mensaje: str, codigo: str = "FOTO_INVALIDA"):
+        self.status = status
+        self.mensaje = mensaje
+        self.codigo = codigo
+        super().__init__(mensaje)
 
 
 # Tamaño máximo de foto para el catálogo (mismo límite de seguridad que
@@ -248,10 +257,10 @@ def subir_foto_catalogo(tenant_id: str, contents: bytes, nombre: str = "") -> di
     imágenes y un futuro borrado por tenant son triviales.
     """
     if not contents or len(contents) == 0:
-        raise ErrorLicencia(400, "La imagen recibida está vacía (0 bytes).", "FOTO_INVALIDA")
+        raise ErrorFotoCatalogo(400, "La imagen recibida está vacía (0 bytes).", "FOTO_INVALIDA")
 
     if len(contents) / 1024 > MAX_FOTO_KB:
-        raise ErrorLicencia(
+        raise ErrorFotoCatalogo(
             413,
             f"La imagen es demasiado grande ({len(contents) / 1024:.0f} KB). "
             f"El máximo permitido es {MAX_FOTO_KB} KB.",
@@ -262,7 +271,7 @@ def subir_foto_catalogo(tenant_id: str, contents: bytes, nombre: str = "") -> di
     from database.almacenamiento import reservar, liberar_reserva, confirmar
 
     if not _es_imagen_valida(contents):
-        raise ErrorLicencia(
+        raise ErrorFotoCatalogo(
             400,
             "El archivo no es una imagen válida (solo JPG, PNG, GIF, WebP, BMP, AVIF o HEIC).",
             "FOTO_INVALIDA",
@@ -274,7 +283,7 @@ def subir_foto_catalogo(tenant_id: str, contents: bytes, nombre: str = "") -> di
     # cambió, así que cada subida aquí es peso nuevo.
     reserva = reservar(tenant_id, len(contents))
     if not reserva.get("ok"):
-        raise ErrorLicencia(
+        raise ErrorFotoCatalogo(
             reserva.get("status", 422),
             reserva.get("mensaje", "Tu espacio está lleno. Libera espacio o mejora a Plus."),
             "CUOTA_LLENA",
@@ -294,7 +303,7 @@ def subir_foto_catalogo(tenant_id: str, contents: bytes, nombre: str = "") -> di
         )
     except Exception as e:
         liberar_reserva(tenant_id, len(contents))
-        raise ErrorLicencia(500, f"Error subiendo a Cloudinary: {str(e)}", "FOTO_CLOUDINARY")
+        raise ErrorFotoCatalogo(500, f"Error subiendo a Cloudinary: {str(e)}", "FOTO_CLOUDINARY")
 
     confirmar(
         tenant_id,

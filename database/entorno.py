@@ -2,9 +2,9 @@
 # backend/database/entorno.py
 # Entorno de ejecución del backend, en un solo lugar.
 #
-# Antes esta expresión vivía duplicada en main.py (para apagar /docs) y ahora
-# también la necesita database/licencias.py (para exigir LICENSE_SECRET en
-# producción). Un cambio de criterio debe tocar UN archivo.
+# Vive aquí para que cualquier módulo que necesite distinguir producción de
+# desarrollo no duplique la expresión (por ejemplo main.py para apagar /docs).
+# Un cambio de criterio debe tocar UN archivo.
 # ==============================================================================
 
 import os

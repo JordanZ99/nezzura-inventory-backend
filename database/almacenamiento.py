@@ -83,7 +83,7 @@ _TABLAS_DATOS = {
     "productos", "lotes", "clientes", "categorias", "gastos_categorias",
     "producto_variaciones", "producto_imagenes", "producto_recetas",
     "catalogo_config", "catalogo_publicado", "mesas", "terminales",
-    "dispositivos_licencia", "mcp_api_keys", "cuotas_clientes", "etiquetas",
+    "mcp_api_keys", "cuotas_clientes", "etiquetas",
     "cliente_etiqueta", "gastos_programados",
 }
 
@@ -645,7 +645,7 @@ def listar_imagenes(tenant_id: str) -> dict:
             (tenant_id, marcas),
         ):
             _agregar(fila["url"], "Foto principal", fila.get("producto") or "Producto", True)
-        # Galería (plan Plus)
+        # Galería
         for fila in query(
             "SELECT pi.url, p.Producto AS producto FROM producto_imagenes pi "
             "JOIN productos p ON p.id = pi.producto_id "
