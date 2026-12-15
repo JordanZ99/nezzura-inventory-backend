@@ -2,6 +2,8 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel
 
+from schemas.comun import Dinero
+
 
 class TipoGasto(str, Enum):
     fijo = "fijo"
@@ -28,7 +30,7 @@ class GastoProgramadoOut(BaseModel):
 class NuevoGastoProgramado(BaseModel):
     nombre: str
     tipo: TipoGasto
-    valor: float
+    valor: Dinero
     frecuencia: FrecuenciaGasto
     proxima_fecha: str
 
@@ -36,6 +38,6 @@ class NuevoGastoProgramado(BaseModel):
 class ActualizarGastoProgramado(BaseModel):
     nombre: Optional[str] = None
     tipo: Optional[TipoGasto] = None
-    valor: Optional[float] = None
+    valor: Optional[Dinero] = None
     frecuencia: Optional[FrecuenciaGasto] = None
     proxima_fecha: Optional[str] = None

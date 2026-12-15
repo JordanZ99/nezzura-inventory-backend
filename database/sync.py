@@ -46,13 +46,22 @@ class _ErrorSync(Exception):
 # Mapeo de estados de gasto: local (Activo/Pendiente) → nube (pagado/pendiente)
 _MAP_GASTO_ESTADO = {"Activo": "pagado", "Pendiente": "pendiente"}
 
+# Tope de foto en la sync: el mismo 1 MB que aplica database/imagenes.subir_foto.
+# El dispositivo ya comprime (~80 KB), así que esto solo frena un dataURL
+# corrupto o manipulado, y evita decodificarlo entero para luego descartarlo.
+MAX_SYNC_IMAGEN_BYTES = 1024 * 1024
+MAX_SYNC_IMAGEN_TEXTO = (MAX_SYNC_IMAGEN_BYTES * 4) // 3 + 4
+
 
 def _decodificar_imagen(dataurl: str) -> bytes | None:
-    """dataURL (data:image/...;base64,XXX) → bytes. None si no es dataURL."""
+    """dataURL (data:image/...;base64,XXX) → bytes. None si no es dataURL
+    o si supera el tope de tamaño (se sincroniza el producto sin foto)."""
     if not dataurl or not str(dataurl).startswith("data:"):
         return None
     try:
         base64_data = str(dataurl).split(",", 1)[1]
+        if len(base64_data) > MAX_SYNC_IMAGEN_TEXTO:
+            return None
         return base64.b64decode(base64_data)
     except Exception:
         return None

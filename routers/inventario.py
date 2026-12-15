@@ -6,6 +6,7 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends
 from typing import Optional
 from dependencies import get_tenant_id
+from routers.subidas import leer_foto_limitada
 
 from database.imagenes import (
     _ErrorGaleria,
@@ -221,7 +222,7 @@ async def subir_foto(producto: str, foto: UploadFile = File(...), tenant_id: str
     Con cuota de almacenamiento (migración 071): si el tenant cruzó el límite
     de su plan devuelve 422 con el mensaje para el usuario. `aviso` (cuando
     viene) indica que la subida cruzó el 80/95% del espacio del plan."""
-    contents = await foto.read()
+    contents = await leer_foto_limitada(foto)
     resultado = subir_foto_negocio(producto, contents, tenant_id)
     if not resultado.get("ok"):
         raise HTTPException(status_code=resultado["status"], detail=resultado["mensaje"])
@@ -391,7 +392,7 @@ async def subir_foto_variacion(
     - Sube a la carpeta "variaciones" y borra la foto anterior de Cloudinary.
     - Devuelve {ok, url}.
     """
-    contents = await foto.read()
+    contents = await leer_foto_limitada(foto)
     resultado = subir_foto_variacion_negocio(variacion_id, contents, tenant_id)
     if not resultado.get("ok"):
         raise HTTPException(status_code=resultado["status"], detail=resultado["mensaje"])
@@ -464,7 +465,7 @@ async def subir_imagen_extra(
     Máximo 5 imágenes por producto.
     La orden 1 se sincroniza automáticamente con productos.imagen.
     """
-    contents = await foto.read()
+    contents = await leer_foto_limitada(foto)
     resultado = subir_imagen_extra_negocio(producto, contents, orden_target, tenant_id)
     if not resultado.get("ok"):
         raise HTTPException(status_code=resultado["status"], detail=resultado["mensaje"])

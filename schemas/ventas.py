@@ -1,11 +1,13 @@
 from typing import Optional, List
 from pydantic import BaseModel
 
+from schemas.comun import Cantidad, Dinero, NumeroFinito, Unidades
+
 
 class ItemCarrito(BaseModel):
     producto   : str
-    cantidad   : float
-    precio_real: float
+    cantidad   : Cantidad
+    precio_real: Dinero
     id_lote    : Optional[str] = None
     variacion  : Optional[str] = None
     # Venta libre (migración 036): renglón del producto genérico 'Venta libre'.
@@ -14,21 +16,23 @@ class ItemCarrito(BaseModel):
     # categoria = categoría del tenant elegida en el POS (migración 060); sin
     # ella el renglón cuenta como "Sin categoría".
     descripcion: Optional[str] = None
-    costo      : Optional[float] = None
+    costo      : Optional[Dinero] = None
     categoria  : Optional[str] = None
 
 
 class PagoItem(BaseModel):
     metodo    : str
-    monto     : float
+    # La capa de negocio ya rechaza montos <= 0 en los pagos (ventas.py
+    # actualizar_pago_orden y _procesar_pago); aquí se corta antes y sin NaN.
+    monto     : Cantidad
     referencia: Optional[str] = None
 
 
 class PagoCarrito(BaseModel):
     metodo        : str
-    propina       : float = 0.0
+    propina       : Dinero = 0.0
     pagos         : Optional[list[PagoItem]] = None
-    monto_recibido: Optional[float] = None
+    monto_recibido: Optional[Dinero] = None
 
 
 class Carrito(BaseModel):
@@ -52,11 +56,14 @@ class Carrito(BaseModel):
 
 class ActualizarVenta(BaseModel):
     fecha         : Optional[str]   = None
-    cantidad      : Optional[float] = None
-    precio_real   : Optional[float] = None
-    costo_unitario: Optional[float] = None
-    total_venta   : Optional[float] = None
-    ganancia_bruta: Optional[float] = None
+    # ge=0 (no gt=0): una venta legada o declarada por conteo puede haber
+    # quedado en 0 unidades y debe poder editarse sin romper.
+    cantidad      : Optional[Unidades] = None
+    precio_real   : Optional[Dinero] = None
+    costo_unitario: Optional[Dinero] = None
+    total_venta   : Optional[Dinero] = None
+    # La ganancia puede ser NEGATIVA (venta con pérdida); solo se exige finita.
+    ganancia_bruta: Optional[NumeroFinito] = None
 
 
 class ActualizarOrden(BaseModel):
@@ -65,4 +72,4 @@ class ActualizarOrden(BaseModel):
     # 1 pago por el total + propina; con pagos completo se valida la suma.
     metodo_pago: Optional[str] = None
     pagos      : Optional[List[PagoItem]] = None
-    propina    : Optional[float] = None
+    propina    : Optional[Dinero] = None

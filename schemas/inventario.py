@@ -1,30 +1,32 @@
 from typing import Optional, List
 from pydantic import BaseModel, Field
 
+from schemas.comun import Cantidad, Dinero, NumeroFinito, Unidades
+
 
 class VariacionAlta(BaseModel):
     """Variación a crear en el ALTA de un producto (nombre + precio propio).
     stock_inicial/costo: opcionales — si se da stock, se crea el lote de ESA
     variación y el producto pasa a manejar stock por variación."""
     nombre: str = Field(..., description="Nombre de la variación (ej. 'Doble', 'S')")
-    precio: float = Field(0, description="Precio propio de la variación")
-    stock_inicial: Optional[float] = Field(None, description="Stock inicial propio de esta variación (crea su lote)")
-    costo: Optional[float] = Field(None, description="Costo del lote inicial de esta variación (si se omite, usa el costo del producto)")
-    tamano_cm: Optional[float] = Field(None, gt=0, description="Tamaño de la variación en cm (pill del catálogo, ej. peluches 30/40/50 cm)")
+    precio: Dinero = Field(0, description="Precio propio de la variación")
+    stock_inicial: Optional[Unidades] = Field(None, description="Stock inicial propio de esta variación (crea su lote)")
+    costo: Optional[Dinero] = Field(None, description="Costo del lote inicial de esta variación (si se omite, usa el costo del producto)")
+    tamano_cm: Optional[Cantidad] = Field(None, description="Tamaño de la variación en cm (pill del catálogo, ej. peluches 30/40/50 cm)")
 
 
 class RecetaAlta(BaseModel):
     """Material de la receta a crear en el ALTA de un compuesto."""
     material: str = Field(..., description="Nombre del material (producto de stock ya existente)")
-    cantidad: float = Field(1, description="Cantidad por unidad (permite 0.5, 150, etc.)")
+    cantidad: Unidades = Field(1, description="Cantidad por unidad (permite 0.5, 150, etc.)")
 
 
 class NuevoProducto(BaseModel):
     producto       : str
     descripcion    : str  = ""
-    costo          : float
-    precio_venta   : float
-    stock          : float
+    costo          : Dinero
+    precio_venta   : Dinero
+    stock          : Unidades
     imagen         : str  = "No hay foto"
     categoria      : list[str]  = ["General"]
     codigo_interno : Optional[str] = None
@@ -33,10 +35,10 @@ class NuevoProducto(BaseModel):
     etiqueta       : Optional[str] = None
     sufijo_precio  : Optional[str] = None
     fraccionable   : Optional[bool] = None
-    tamano_cm      : Optional[float] = Field(None, gt=0, description="Tamaño del producto en cm (pill del catálogo)")
+    tamano_cm      : Optional[Cantidad] = Field(None, description="Tamaño del producto en cm (pill del catálogo)")
     tipo_producto  : str = "stock"
-    costo_servicio : Optional[float] = None
-    precio_servicio: Optional[float] = None
+    costo_servicio : Optional[Dinero] = None
+    precio_servicio: Optional[Dinero] = None
     visible_en_catalogo : Optional[bool] = None
     variaciones   : Optional[list[VariacionAlta]] = None
     recetas       : Optional[list[RecetaAlta]] = None
@@ -44,9 +46,9 @@ class NuevoProducto(BaseModel):
 
 class Restock(BaseModel):
     producto    : str
-    costo       : float
-    precio_venta: float
-    stock       : float
+    costo       : Dinero
+    precio_venta: Dinero
+    stock       : Unidades
     etiqueta    : Optional[str] = None
     variacion   : Optional[str] = None
 
@@ -56,8 +58,8 @@ class ActualizarProducto(BaseModel):
     imagen              : str
     estado              : str
     categoria           : list[str]
-    costo               : Optional[float] = None
-    precio_venta        : Optional[float] = None
+    costo               : Optional[Dinero] = None
+    precio_venta        : Optional[Dinero] = None
     producto            : Optional[str] = None
     codigo_interno      : Optional[str] = None
     codigo_barras       : Optional[str] = None
@@ -65,16 +67,20 @@ class ActualizarProducto(BaseModel):
     visible_en_catalogo : Optional[bool] = None
     sufijo_precio       : Optional[str] = None
     fraccionable        : Optional[bool] = None
-    tamano_cm           : Optional[float] = Field(None, gt=0, description="Tamaño en cm; None = conservar, 0 no permitido")
+    tamano_cm           : Optional[Cantidad] = Field(None, description="Tamaño en cm; None = conservar, 0 no permitido")
     tipo_producto       : Optional[str] = None
-    costo_servicio      : Optional[float] = None
-    precio_servicio     : Optional[float] = None
+    costo_servicio      : Optional[Dinero] = None
+    precio_servicio     : Optional[Dinero] = None
 
 
 class ActualizarLote(BaseModel):
-    costo       : float
-    precio_venta: float
-    stock       : float
+    costo       : Dinero
+    precio_venta: Dinero
+    # ABSOLUTO, no un delta. Se acepta negativo a propósito: la sobreventa PEPS
+    # deja lotes en negativo y el gestor reenvía el valor tal cual al editar el
+    # costo o el precio; con `ge=0` no se podría guardar esa edición. Solo se
+    # exige que sea un número finito (nada de NaN/Infinity).
+    stock       : NumeroFinito
     etiqueta    : Optional[str] = None
     variacion   : Optional[str] = None
 
@@ -94,29 +100,29 @@ class BorrarImagen(BaseModel):
 class NuevaVariacion(BaseModel):
     producto: str = Field(..., description="Nombre del producto al que pertenece la variación")
     nombre  : str = Field(..., description="Nombre de la variación (ej. 'Doble', 'S', 'Premium')")
-    precio  : float = Field(0, description="Precio propio de la variación")
+    precio  : Dinero = Field(0, description="Precio propio de la variación")
     foto    : str = Field("", description="URL de Cloudinary de la foto propia de la variación (opcional)")
-    stock_inicial: Optional[float] = Field(None, description="Stock inicial propio de esta variación")
-    costo   : Optional[float] = Field(None, description="Costo del lote inicial (si se omite, usa 0)")
-    tamano_cm: Optional[float] = Field(None, gt=0, description="Tamaño de la variación en cm (pill del catálogo)")
+    stock_inicial: Optional[Unidades] = Field(None, description="Stock inicial propio de esta variación")
+    costo   : Optional[Dinero] = Field(None, description="Costo del lote inicial (si se omite, usa 0)")
+    tamano_cm: Optional[Cantidad] = Field(None, description="Tamaño de la variación en cm (pill del catálogo)")
 
 
 class ActualizarVariacion(BaseModel):
     nombre : str = Field(..., description="Nuevo nombre de la variación")
-    precio : float = Field(0, description="Nuevo precio de la variación")
+    precio : Dinero = Field(0, description="Nuevo precio de la variación")
     foto   : Optional[str] = Field(None, description="URL de la foto; None = conservar, '' = quitar")
-    tamano_cm: Optional[float] = Field(None, gt=0, description="Tamaño en cm; None = conservar")
+    tamano_cm: Optional[Cantidad] = Field(None, description="Tamaño en cm; None = conservar")
 
 
 class NuevoMaterialReceta(BaseModel):
     producto : str = Field(..., description="Nombre del producto compuesto (el que se vende)")
     material : str = Field(..., description="Nombre del material que consume (producto de stock)")
-    cantidad : float = Field(1, description="Cantidad de material por unidad del compuesto")
+    cantidad : Unidades = Field(1, description="Cantidad de material por unidad del compuesto")
     variacion_id : Optional[int] = Field(None, description="Id de la variación; None = receta base")
 
 
 class ActualizarMaterialReceta(BaseModel):
-    cantidad : float = Field(..., description="Nueva cantidad de material por unidad")
+    cantidad : Unidades = Field(..., description="Nueva cantidad de material por unidad")
 
 
 class ActualizarPerfil(BaseModel):
@@ -134,9 +140,9 @@ class ActualizarPerfil(BaseModel):
     cliente_campos: Optional[dict] = None
     # ── Sistema de puntos (migración 039) ──
     puntos_activos: Optional[bool] = None
-    puntos_valor_punto: Optional[float] = None   # $ que vale 1 punto (1 = "1 pt = $1"; 0.01 = "100 pts = $1")
+    puntos_valor_punto: Optional[Cantidad] = None   # $ que vale 1 punto (1 = "1 pt = $1"; 0.01 = "100 pts = $1")
     puntos_modo: Optional[str] = None            # 'por_gasto' | 'fijo'
-    puntos_gasto_monto: Optional[float] = None   # Y en "X pts por cada $Y"
+    puntos_gasto_monto: Optional[Cantidad] = None   # Y en "X pts por cada $Y"
     puntos_gasto_pts: Optional[int] = None       # X en "X pts por cada $Y"
     puntos_fijos: Optional[int] = None           # pts por venta cuando modo = 'fijo'
     # ── Intereses moratorios (migración 079, giro 'servicios') ──
@@ -165,7 +171,7 @@ class ConteoCaptura(BaseModel):
     reintentos de red."""
     producto   : str = Field(..., description="Nombre del producto contado")
     variacion  : str = Field("", description="Nombre de la variación contada ('' = base)")
-    contado    : Optional[float] = Field(None, ge=0, description="Total contado físico. None = borrar la captura")
+    contado    : Optional[Unidades] = Field(None, description="Total contado físico. None = borrar la captura")
 
 
 class GuardarCapturasConteo(BaseModel):
@@ -191,8 +197,8 @@ class RenglonManualConteo(BaseModel):
     El producto se da de alta al CERRAR el conteo, con lo contado como lote
     inicial; si se declara 'inicial', contado < inicial se declara como venta."""
     producto: str = Field(..., min_length=1, max_length=200, description="Nombre del producto no registrado (no debe existir ya en el inventario)")
-    inicial : Optional[float] = Field(None, ge=0, description="Cuánto había al inicio (para declarar la venta al cerrar). Opcional")
-    contado : Optional[float] = Field(None, ge=0, description="Lo que queda físicamente (también se captura por el autosave). Opcional")
+    inicial : Optional[Unidades] = Field(None, description="Cuánto había al inicio (para declarar la venta al cerrar). Opcional")
+    contado : Optional[Unidades] = Field(None, description="Lo que queda físicamente (también se captura por el autosave). Opcional")
 
 
 class ConteoResolucion(BaseModel):
@@ -200,9 +206,9 @@ class ConteoResolucion(BaseModel):
     producto    : str = Field(..., description="Nombre del producto")
     variacion   : str = Field("", description="Nombre de la variación ('' = base)")
     resolucion  : Optional[str] = Field(None, description="merma | venta | error_sistema | entrada_no_registrada. Si se omite: merma para faltantes, error_sistema para sobrantes")
-    costo       : Optional[float] = Field(None, description="Solo entrada_no_registrada: costo de la mercancía hallada (default: costo del último lote activo)")
-    precio_venta: Optional[float] = Field(None, description="Solo entrada_no_registrada: precio de venta (default: precio del último lote activo)")
-    precio_real : Optional[float] = Field(None, ge=0, description="Solo venta: precio REAL al que se vendió (subasta, descuento, oferta). Default: precio de lista del lote PEPS")
+    costo       : Optional[Dinero] = Field(None, description="Solo entrada_no_registrada: costo de la mercancía hallada (default: costo del último lote activo)")
+    precio_venta: Optional[Dinero] = Field(None, description="Solo entrada_no_registrada: precio de venta (default: precio del último lote activo)")
+    precio_real : Optional[Dinero] = Field(None, description="Solo venta: precio REAL al que se vendió (subasta, descuento, oferta). Default: precio de lista del lote PEPS")
 
 
 class CerrarConteo(BaseModel):

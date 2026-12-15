@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from database.licencias import ErrorLicencia, tenant_de_licencia
 from database.catalogo_publicado import aplicar_delta, subir_foto_catalogo
+from routers.subidas import leer_foto_limitada
 
 router = APIRouter(prefix="/catalogo-publicado", tags=["Catálogo publicado"])
 
@@ -78,7 +79,7 @@ async def publicar_foto(
     fotos): la URL devuelta se reutiliza si la foto no volvió a cambiar.
     """
     tenant_id = _tenant(credentials)
-    contents = await foto.read()
+    contents = await leer_foto_limitada(foto)
     try:
         return subir_foto_catalogo(tenant_id, contents, nombre)
     except ErrorLicencia as e:

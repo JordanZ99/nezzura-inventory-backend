@@ -54,6 +54,11 @@ from database.imagenes import (
 # 1-2 MB; 10 MB ya es abuso y protege la memoria del server (Render).
 MAX_ENTRADA_BYTES = 10 * 1024 * 1024
 
+# base64 ocupa ~4/3 de los bytes que decodifica. Se acota el TEXTO antes de
+# decodificar: así una cadena gigante se rechaza sin reservar su decodificado
+# (un base64 de 500 MB no llega a `b64decode`).
+MAX_ENTRADA_TEXTO = (MAX_ENTRADA_BYTES * 4) // 3 + 4
+
 # Objetivo de salida del reductor: mismo espíritu que el frontend (~80 KB) pero
 # sin sacrificar calidad de publicación: se escala la calidad hasta caber.
 MAX_SALIDA_KB = 900
@@ -71,6 +76,11 @@ def _decodificar_imagen(valor) -> tuple[bytes | None, str]:
     texto = valor.strip()
     texto = _RE_DATA_URL.sub("", texto)      # data:image/png;base64,XXXX → XXXX
     texto = re.sub(r"\s+", "", texto)        # el base64 de los LLMs suele venir con saltos
+    if len(texto) > MAX_ENTRADA_TEXTO:
+        return None, (
+            "La imagen es demasiado grande: el base64 supera el equivalente a "
+            "10 MB. El gestor la reduce de peso automáticamente."
+        )
     try:
         contenido = base64.b64decode(texto, validate=True)
     except Exception:
