@@ -243,9 +243,10 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
 
             herramientas = await sesion.list_tools()
             nombres = {t.name for t in herramientas.tools}
-            verificar("rol publicador: 4 herramientas (sin stock ni escritura)", nombres == {
+            verificar("rol publicador: 5 herramientas (sin stock ni escritura)", nombres == {
                 "buscar_productos", "listar_productos",
                 "listar_categorias", "datos_para_publicar",
+                "ver_producto",
             }, str(nombres))
             verificar("obtener_producto y obtener_fotos retiradas",
                       "obtener_producto" not in nombres and "obtener_fotos_producto" not in nombres)
@@ -374,9 +375,10 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             await sesion.initialize()
             herramientas = await sesion.list_tools()
             nombres = {t.name for t in herramientas.tools}
-            verificar("nivel 2: 9 herramientas (5 catalogo + 2 analisis + 2 ventas)",
-                      len(nombres) == 9
-                      and {"resumen_negocio", "hallazgos_inteligentes", "ventas_recientes", "top_vendidos"} <= nombres
+            verificar("nivel 2: 14 herramientas (catalogo + analisis + ventas + P0 lectura)",
+                      len(nombres) == 14
+                      and {"resumen_negocio", "hallazgos_inteligentes", "ventas_recientes", "top_vendidos",
+                           "ver_producto", "listar_gastos", "ver_gasto", "ver_venta", "listar_auditoria"} <= nombres
                       and "proponer_producto" not in nombres and "confirmar_producto" not in nombres,
                       str(nombres))
 
@@ -502,12 +504,14 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             await sesion.initialize()
             herramientas = await sesion.list_tools()
             nombres = {t.name for t in herramientas.tools}
-            verificar("nivel 3 (inventario+disenador): 22 herramientas", len(nombres) == 22
+            verificar("nivel 3 (inventario+disenador): 30 herramientas", len(nombres) == 30
                       and {"proponer_producto", "confirmar_producto",
                            "proponer_edicion", "confirmar_edicion",
                            "abrir_importacion", "agregar_renglones",
                            "ver_importacion", "confirmar_importacion",
-                           "descartar_importacion"} <= nombres, str(nombres))
+                           "descartar_importacion", "ver_producto",
+                           "descartar_borrador", "listar_auditoria",
+                           "deshacer_ultima_accion", "confirmar_anulacion"} <= nombres, str(nombres))
             confirmar = next(t for t in herramientas.tools if t.name == "confirmar_producto")
             verificar("confirmar_producto es destructiveHint",
                       bool(confirmar.annotations and confirmar.annotations.destructive_hint))
@@ -539,7 +543,9 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             producto_nuevo = r.get("producto_id")
 
             r = await llamar(sesion, "confirmar_producto", {"borrador_id": borrador})
-            verificar("confirmar 2 veces con el mismo token: error", "error" in r, json.dumps(r))
+            verificar("confirmar 2 veces con el mismo token: devuelve el MISMO recibo (sin duplicar)",
+                      r.get("ok") is True and r.get("producto_id") == producto_nuevo
+                      and r.get("recibo") is True, json.dumps(r))
 
             r = await llamar(sesion, "confirmar_producto", {"borrador_id": "token-falso-123"})
             verificar("confirmar token inexistente: error", "error" in r)
@@ -611,7 +617,9 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             verificar("precio del lote actualizado a 99.9", any(float(p["pv"]) == 99.9 for p in precios),
                       json.dumps(precios, default=str))
             r = await llamar(sesion, "confirmar_edicion", {"borrador_id": borrador_e})
-            verificar("confirmar_edicion 2 veces: error", "error" in r)
+            verificar("confirmar_edicion 2 veces: devuelve el MISMO recibo",
+                      r.get("ok") is True and r.get("recibo") is True
+                      and r.get("entidad_id") == camisa, json.dumps(r))
 
             # Historial: la edicion del producto queda atribuida al agente
             act = q("SELECT dominio, resumen, detalle FROM registro_actividad "
@@ -702,12 +710,15 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
             verificar("ver_costos OFF: la busqueda vuelve sin costo",
                       "costo_unitario" not in json.dumps(r), json.dumps(r)[:200])
 
-    escrituras = q("SELECT escrituras_hoy FROM mcp_api_keys WHERE key_hash = %s",
+    contadores = q("SELECT escrituras_hoy, correcciones_hoy FROM mcp_api_keys WHERE key_hash = %s",
                    (hashlib.sha256(CLAVE_A3.encode()).hexdigest(),))
-    # 2 creaciones + 1 borrador cruzado consumido + 4 ediciones (producto,
-    # venta, gasto, costo) = 7 escrituras contadas.
-    verificar("escrituras contadas (7)", escrituras[0]["escrituras_hoy"] == 7,
-              json.dumps(escrituras[0], default=str))
+    # 2 creaciones (productos) en el bucket de escrituras; las 5 ediciones
+    # (borrador cruzado + producto, venta, gasto y costo) van al bucket aparte
+    # de correcciones (migración 089).
+    verificar("escrituras contadas (2) y correcciones separadas (5)",
+              contadores[0]["escrituras_hoy"] == 2
+              and contadores[0]["correcciones_hoy"] == 5,
+              json.dumps(contadores[0], default=str))
 
     print("\n-- Edicion de claves: nivel sin regenerar, limites por clave, hard delete --")
     id_a = q("SELECT id, nivel FROM mcp_api_keys WHERE key_hash = %s",
@@ -722,8 +733,8 @@ async def prueba_mcp(camisa, llavero, sin_foto, mymelody, pokemon):
         async with ClientSession(leer, escribir) as sesion:
             await sesion.initialize()
             herramientas = await sesion.list_tools()
-            verificar("misma clave con rol analista: 9 herramientas sin regenerar",
-                      len(herramientas.tools) == 9, str([t.name for t in herramientas.tools]))
+            verificar("misma clave con rol analista: 14 herramientas sin regenerar",
+                      len(herramientas.tools) == 14, str([t.name for t in herramientas.tools]))
     nivel_nuevo = q("SELECT nivel FROM mcp_api_keys WHERE id = %s", (id_a["id"],))[0]["nivel"]
     verificar("nivel derivado de los roles: 2", nivel_nuevo == 2, str(nivel_nuevo))
 
@@ -1434,6 +1445,360 @@ async def prueba_variaciones():
                       json.dumps(variaciones))
 
 
+async def prueba_p0_agente_gerente():
+    """P0 agente-gerente: gastos completos (caso real $389), recibos
+    reintentables, costo en venta libre y edición, cambio de producto,
+    anulaciones, entradas, ver_producto ligero, auditoría y soft delete."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    print("\n-- P0 agente-gerente --")
+
+    clave = f"nezzura_mcp_{secrets.token_hex(24)}"
+    q("INSERT INTO mcp_api_keys (tenant_id, nombre, key_hash, key_prefix, nivel, roles) "
+      "VALUES (%s,'P0',%s,%s,3,%s)",
+      (TENANT_A, hashlib.sha256(clave.encode()).hexdigest(), clave[:12],
+       "cajero,inventario,compras,analista"))
+    id_key = q("SELECT id FROM mcp_api_keys WHERE key_hash=%s",
+               (hashlib.sha256(clave.encode()).hexdigest(),))[0]["id"]
+    claves_db.cambiar_ver_costos(id_key, TENANT_A, True)
+
+    # Producto genérico de venta libre (migración 036) para probar costo real.
+    q("INSERT INTO productos (producto, imagen, Estado, tenant_id, tipo_producto, es_generico) "
+      "VALUES ('Venta libre','No hay foto','Activo',%s,'servicio',true)", (TENANT_A,))
+
+    # Caso real reportado por Muse: gasto 'Costo de ventas' $389 del 2026-12-06.
+    gasto_389 = q(
+        "INSERT INTO gastos (Fecha, fecha_negocio, Categoria, Descripcion, Monto, tenant_id, estado) "
+        "VALUES ('2026-12-06','2026-12-06','Costo de ventas','Costo de ventas',389,%s,'pagado') "
+        "RETURNING id", (TENANT_A,))[0]["id"]
+
+    def stock_de(nombre: str) -> float:
+        return float(q(
+            "SELECT COALESCE(SUM(l.Stock_Lote), 0) AS s FROM lotes l "
+            "JOIN productos p ON p.id = l.producto_id "
+            "WHERE p.tenant_id = %s AND p.Producto = %s AND l.Estado = 'Activo'",
+            (TENANT_A, nombre))[0]["s"])
+
+    async with streamable_http_client(
+        f"{BASE}/mcp",
+        http_client=httpx2.AsyncClient(headers={"X-API-Key": clave}, timeout=30),
+    ) as (leer, escribir):
+        async with ClientSession(leer, escribir) as s:
+            await s.initialize()
+            nombres = {t.name for t in (await s.list_tools()).tools}
+            verificar("P0: herramientas nuevas visibles",
+                      {"listar_gastos", "ver_gasto", "anular_gasto", "eliminar_gasto",
+                       "ver_venta", "anular_venta", "ver_entrada", "anular_entrada",
+                       "ver_producto", "listar_auditoria", "deshacer_ultima_accion",
+                       "confirmar_anulacion", "descartar_borrador"} <= nombres,
+                      str(nombres))
+
+            # ── 1. Caso real: encontrar, leer, editar y anular el gasto $389 ──
+            r = await llamar(s, "listar_gastos", {
+                "texto": "Costo de ventas", "desde": "2026-12-06", "hasta": "2026-12-06",
+                "monto_min": 300, "monto_max": 400})
+            ids = [g["id"] for g in r.get("gastos", [])]
+            verificar("gasto $389 localizado por texto/fecha/monto", gasto_389 in ids,
+                      json.dumps(r)[:300])
+            r = await llamar(s, "ver_gasto", {"gasto_id": gasto_389})
+            verificar("ver_gasto devuelve monto y estado",
+                      r.get("monto") == 389 and r.get("estado") == "pagado",
+                      json.dumps(r))
+
+            # 2. corregir el costo del gasto viejo sin UI (edit + receipt)
+            r = await llamar(s, "proponer_edicion", {
+                "tipo": "gasto", "entidad_id": gasto_389,
+                "cambios": {"monto": 400, "descripcion": "Costo de ventas corregido"}})
+            b = r.get("borrador_id", "")
+            verificar("proponer_edicion gasto: borrador con diff",
+                      bool(b) and "monto" in (r.get("cambios_propuestos") or {}),
+                      json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_edicion", {"borrador_id": b})
+            verificar("confirmar_edicion gasto: id + estado final",
+                      r.get("ok") is True and r.get("id") == gasto_389
+                      and r.get("estado") == "pagado", json.dumps(r))
+            r = await llamar(s, "confirmar_edicion", {"borrador_id": b})
+            verificar("recibo: confirmar_edicion repetido devuelve el mismo resultado",
+                      r.get("recibo") is True and r.get("id") == gasto_389,
+                      json.dumps(r))
+
+            cont0 = q("SELECT escrituras_hoy, correcciones_hoy FROM mcp_api_keys WHERE id=%s",
+                      (id_key,))[0]
+            r = await llamar(s, "anular_gasto", {
+                "gasto_id": gasto_389, "motivo": "prueba de anulación P0"})
+            b = r.get("borrador_id", "")
+            verificar("anular_gasto: borrador con diff y motivo",
+                      bool(b) and "descartado" in json.dumps(r.get("cambios_propuestos")),
+                      json.dumps(r)[:300])
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("confirmar_anulacion gasto: id + estado descartado",
+                      r.get("ok") is True and r.get("id") == gasto_389
+                      and r.get("estado") == "descartado", json.dumps(r))
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("recibo: confirmar_anulacion repetido es idempotente",
+                      r.get("recibo") is True and r.get("estado") == "descartado",
+                      json.dumps(r))
+            # El recibo vive más allá de los 15 min del borrador.
+            q("UPDATE mcp_borradores SET expira_en = now() - interval '1 hour' WHERE token = %s",
+              (b,))
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("recibo sobrevive al TTL del borrador (15 min)",
+                      r.get("recibo") is True and r.get("estado") == "descartado",
+                      json.dumps(r))
+            cont1 = q("SELECT escrituras_hoy, correcciones_hoy FROM mcp_api_keys WHERE id=%s",
+                      (id_key,))[0]
+            verificar("cuota separada: anular consume corrección, no escritura",
+                      cont1["correcciones_hoy"] == cont0["correcciones_hoy"] + 1
+                      and cont1["escrituras_hoy"] == cont0["escrituras_hoy"],
+                      f"{cont0} -> {cont1}")
+            r = await llamar(s, "ver_gasto", {"gasto_id": gasto_389})
+            verificar("ver_gasto refleja estado descartado", r.get("estado") == "descartado",
+                      json.dumps(r))
+            r = await llamar(s, "listar_gastos", {
+                "texto": "Costo de ventas", "desde": "2026-12-06", "hasta": "2026-12-06"})
+            verificar("listar_gastos excluye descartados por defecto",
+                      all(g["id"] != gasto_389 for g in r.get("gastos", [])),
+                      json.dumps(r)[:250])
+
+            # ── 3. Crear gasto por MCP, recibo reintentable y soft delete ──
+            r = await llamar(s, "proponer_gasto", {
+                "monto": 45.5, "categoria": "Empaque", "descripcion": "Bolsa P0"})
+            b = r.get("borrador_id", "")
+            r = await llamar(s, "confirmar_gasto", {"borrador_id": b})
+            gid = r.get("id") or r.get("gasto_id")
+            verificar("confirmar_gasto: devuelve id + estado pagado",
+                      bool(gid) and r.get("estado") == "pagado", json.dumps(r))
+            r2 = await llamar(s, "confirmar_gasto", {"borrador_id": b})
+            verificar("confirmar_gasto repetido: mismo id sin duplicar",
+                      r2.get("recibo") is True and r2.get("id") == gid, json.dumps(r2))
+            cnt = q("SELECT COUNT(*) AS c FROM gastos WHERE tenant_id=%s AND Descripcion='Bolsa P0'",
+                    (TENANT_A,))[0]["c"]
+            verificar("gasto no duplicado por reintento", cnt == 1, str(cnt))
+            r = await llamar(s, "eliminar_gasto", {
+                "gasto_id": gid, "motivo": "prueba de soft delete"})
+            b = r.get("borrador_id", "")
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("eliminar_gasto: soft delete estado eliminado",
+                      r.get("ok") is True and r.get("estado") == "eliminado", json.dumps(r))
+            r = await llamar(s, "ver_gasto", {"gasto_id": gid})
+            verificar("ver_gasto muestra eliminado y motivo",
+                      r.get("eliminado") is True
+                      and r.get("eliminado_motivo") == "prueba de soft delete",
+                      json.dumps(r))
+            fila = q("SELECT eliminado_en IS NOT NULL AS e FROM gastos WHERE id=%s", (gid,))[0]
+            verificar("fila conservada tras soft delete (auditoría)", fila["e"] is True)
+
+            # ── 4. Venta libre con costo_unitario + ganancia real ──
+            r = await llamar(s, "proponer_venta", {"items": [{
+                "venta_libre": True, "descripcion": "Prueba costo P0",
+                "precio_real": 100, "costo_unitario": 40, "motivo": "prueba P0"}]})
+            reng = (r.get("desglose") or [{}])[0]
+            verificar("venta libre: costo_unitario y ganancia en desglose (ver_costos)",
+                      reng.get("costo_unitario") == 40
+                      and reng.get("ganancia_estimada") == 60, json.dumps(r)[:400])
+            r = await llamar(s, "confirmar_venta", {"borrador_id": r.get("borrador_id")})
+            verificar("confirmar_venta libre: id, orden_id y estado",
+                      r.get("ok") is True and r.get("id") and r.get("orden_id")
+                      and r.get("estado") == "Activa", json.dumps(r)[:300])
+            vl = q("SELECT id, costo_unitario, ganancia_bruta, total_venta FROM ventas "
+                   "WHERE tenant_id=%s AND descripcion='Prueba costo P0' ORDER BY id DESC LIMIT 1",
+                   (TENANT_A,))[0]
+            verificar("venta libre guarda costo 40 y ganancia 60",
+                      float(vl["costo_unitario"]) == 40
+                      and float(vl["ganancia_bruta"]) == 60, json.dumps(vl, default=str))
+
+            # ── 5. Deshacer última acción (la venta libre) ──
+            r = await llamar(s, "deshacer_ultima_accion", {"motivo": "prueba deshacer P0"})
+            b = r.get("borrador_id", "")
+            verificar("deshacer_ultima_accion: borrador con diff",
+                      bool(b) and r.get("accion_original") == "registrar_venta",
+                      json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("deshacer venta: ticket anulado",
+                      r.get("ok") is True and r.get("estado") == "Anulada", json.dumps(r))
+            vv = await llamar(s, "ver_venta", {"venta_id": vl["id"]})
+            verificar("ver_venta: renglón Inactivo y ticket Anulado",
+                      vv.get("estado") == "Inactivo" and vv.get("ticket_estado") == "Anulada",
+                      json.dumps(vv)[:300])
+
+            # ── 6. Corregir costo_unitario de una venta vieja ──
+            venta_cam = q("SELECT id FROM ventas WHERE tenant_id=%s "
+                          "AND Producto='Camisa Polo Azul' AND Estado='Activo' "
+                          "ORDER BY id LIMIT 1", (TENANT_A,))[0]["id"]
+            r = await llamar(s, "proponer_edicion", {
+                "tipo": "venta", "entidad_id": venta_cam,
+                "cambios": {"costo_unitario": 42}})
+            b = r.get("borrador_id", "")
+            verificar("proponer_edicion venta costo_unitario: borrador con diff",
+                      bool(b) and "costo_unitario" in (r.get("cambios_propuestos") or {}),
+                      json.dumps(r)[:300])
+            r = await llamar(s, "confirmar_edicion", {"borrador_id": b})
+            verificar("confirmar_edicion venta costo: id + estado",
+                      r.get("ok") is True and r.get("id") == venta_cam
+                      and r.get("estado") == "Activo", json.dumps(r))
+            fila = q("SELECT costo_unitario FROM ventas WHERE id=%s", (venta_cam,))[0]
+            verificar("costo de venta vieja corregido sin UI",
+                      float(fila["costo_unitario"]) == 42, json.dumps(fila, default=str))
+
+            # ── 7. Anular venta por renglón ──
+            st_antes = stock_de("Camisa Polo Azul")
+            r = await llamar(s, "proponer_venta", {
+                "items": [{"producto": "Camisa Polo Azul", "cantidad": 1}]})
+            r = await llamar(s, "confirmar_venta", {"borrador_id": r.get("borrador_id")})
+            orden_venta = r.get("orden_id")
+            venta_mcp = q("SELECT id FROM ventas WHERE tenant_id=%s AND orden_id=%s::uuid "
+                          "AND Estado='Activo'", (TENANT_A, orden_venta))[0]["id"]
+            r = await llamar(s, "anular_venta", {
+                "venta_id": venta_mcp, "motivo": "prueba anular renglón"})
+            b = r.get("borrador_id", "")
+            verificar("anular_venta renglón: borrador declara alcance",
+                      bool(b) and r.get("alcance") == "renglon", json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("anular_venta renglón: estado Inactivo",
+                      r.get("ok") is True and r.get("estado") == "Inactivo",
+                      json.dumps(r))
+            verificar("stock restaurado tras anular renglón",
+                      stock_de("Camisa Polo Azul") == st_antes,
+                      f"{st_antes} -> {stock_de('Camisa Polo Azul')}")
+            vv = await llamar(s, "ver_venta", {"venta_id": venta_mcp})
+            verificar("ver_venta confirma Inactivo", vv.get("estado") == "Inactivo",
+                      json.dumps(vv)[:200])
+
+            # ── 8. Cambiar producto de un renglón (swap en una transacción) ──
+            st_cam = stock_de("Camisa Polo Azul")
+            r = await llamar(s, "proponer_venta", {
+                "items": [{"producto": "Camisa Polo Azul", "cantidad": 1}]})
+            r = await llamar(s, "confirmar_venta", {"borrador_id": r.get("borrador_id")})
+            orden_swap = r.get("orden_id")
+            venta_swap = q("SELECT id FROM ventas WHERE tenant_id=%s AND orden_id=%s::uuid "
+                           "AND Estado='Activo'", (TENANT_A, orden_swap))[0]["id"]
+            psf = q("SELECT id FROM productos WHERE tenant_id=%s AND Producto='Producto Sin Foto'",
+                    (TENANT_A,))[0]["id"]
+            cam_id = q("SELECT id FROM productos WHERE tenant_id=%s AND Producto='Camisa Polo Azul'",
+                       (TENANT_A,))[0]["id"]
+            st_psf = stock_de("Producto Sin Foto")
+            r = await llamar(s, "proponer_edicion", {
+                "tipo": "venta", "entidad_id": venta_swap,
+                "cambios": {"producto_id": psf, "cantidad": 2, "precio_real": 10}})
+            b = r.get("borrador_id", "")
+            verificar("proponer_edicion cambio de producto: diff con producto y stock",
+                      bool(b) and "producto" in (r.get("cambios_propuestos") or {})
+                      and "stock" in (r.get("cambios_propuestos") or {}), json.dumps(r)[:350])
+            r = await llamar(s, "confirmar_edicion", {"borrador_id": b})
+            verificar("confirmar_edicion cambio producto: ok, estado y ventas nuevas",
+                      r.get("ok") is True and r.get("estado") == "Activo"
+                      and bool(r.get("ventas_nuevas")), json.dumps(r))
+            viejo = q("SELECT Estado AS e FROM ventas WHERE id=%s", (venta_swap,))[0]
+            nuevas = q("SELECT producto_id, cantidad FROM ventas WHERE orden_id=%s::uuid "
+                       "AND Estado='Activo'", (orden_swap,))
+            verificar("swap: renglón viejo Inactivo y nuevo bajo la misma orden",
+                      viejo["e"] == "Inactivo"
+                      and any(n["producto_id"] == psf and float(n["cantidad"]) == 2 for n in nuevas),
+                      json.dumps(nuevas, default=str))
+            ord_fila = q("SELECT estado, total, n_ticket FROM ordenes WHERE id=%s::uuid",
+                         (orden_swap,))[0]
+            verificar("swap preserva ticket y recalcula total de la orden",
+                      ord_fila["estado"] == "Activa" and float(ord_fila["total"]) == 20,
+                      json.dumps(ord_fila, default=str))
+            verificar("swap: stock de camisa restaurado y PSF descontado",
+                      stock_de("Camisa Polo Azul") == st_cam
+                      and stock_de("Producto Sin Foto") == st_psf - 2,
+                      f"cam {st_cam}->{stock_de('Camisa Polo Azul')}; "
+                      f"psf {st_psf}->{stock_de('Producto Sin Foto')}")
+            r = await llamar(s, "deshacer_ultima_accion", {"motivo": "no aplica"})
+            verificar("deshacer cambio de producto: error estructurado NO_REVERSIBLE",
+                      r.get("codigo") == "NO_REVERSIBLE" and "error" in r, json.dumps(r))
+
+            # ── 9. ver_producto ligero ──
+            r = await llamar(s, "ver_producto", {"producto_id": cam_id})
+            verificar("ver_producto ligero: sin fotos por defecto, con lotes, fotos_count y costo",
+                      "fotos" not in r and r.get("fotos_count") == 3 and bool(r.get("lotes"))
+                      and "costo_unitario" in r,
+                      json.dumps(r)[:350])
+            r = await llamar(s, "ver_producto", {"producto_id": cam_id, "incluir_fotos": True})
+            verificar("ver_producto con incluir_fotos=true devuelve URLs",
+                      len(r.get("fotos", [])) == 3, json.dumps(r)[:200])
+
+            # ── 10. Entradas: confirmar con ID, ver y anular ──
+            st_antes_ent = stock_de("Camisa Polo Azul")
+            r = await llamar(s, "proponer_entrada", {
+                "producto_id": cam_id, "cantidad": 5, "costo": 50})
+            r = await llamar(s, "confirmar_entrada", {"borrador_id": r.get("borrador_id")})
+            entrada_id = r.get("entrada_id")
+            verificar("confirmar_entrada: devuelve entrada_id, id_lote y estado",
+                      bool(entrada_id) and r.get("estado") == "activa" and r.get("id_lote"),
+                      json.dumps(r)[:300])
+            r = await llamar(s, "ver_entrada", {"entrada_id": entrada_id})
+            verificar("ver_entrada: activa con producto y stock del lote",
+                      r.get("estado") == "activa" and r.get("producto") == "Camisa Polo Azul"
+                      and r.get("costo_unitario") == 50, json.dumps(r)[:300])
+            r = await llamar(s, "anular_entrada", {
+                "entrada_id": entrada_id, "motivo": "entrada de prueba"})
+            b = r.get("borrador_id", "")
+            verificar("anular_entrada: borrador con diff de stock",
+                      bool(b) and "stock_lote" in (r.get("cambios_propuestos") or {}),
+                      json.dumps(r)[:250])
+            r = await llamar(s, "confirmar_anulacion", {"borrador_id": b})
+            verificar("anular_entrada: estado anulada y stock restaurado",
+                      r.get("ok") is True and r.get("estado") == "anulada"
+                      and stock_de("Camisa Polo Azul") == st_antes_ent, json.dumps(r))
+            r = await llamar(s, "ver_entrada", {"entrada_id": entrada_id})
+            verificar("ver_entrada refleja anulada + motivo",
+                      r.get("estado") == "anulada"
+                      and r.get("motivo_anulacion") == "entrada de prueba",
+                      json.dumps(r)[:250])
+
+            # Entrada cuya dependencia ya cambió: error estructurado, sin parcial.
+            r = await llamar(s, "proponer_entrada", {
+                "producto_id": cam_id, "cantidad": 10, "costo": 50})
+            r = await llamar(s, "confirmar_entrada", {"borrador_id": r.get("borrador_id")})
+            ent2 = r.get("entrada_id")
+            ve = await llamar(s, "ver_entrada", {"entrada_id": ent2})
+            lote2 = ve.get("id_lote")
+            q("UPDATE lotes SET Stock_Lote = 2 WHERE ID_Lote=%s AND tenant_id=%s",
+              (lote2, TENANT_A))
+            r = await llamar(s, "anular_entrada", {"entrada_id": ent2, "motivo": "debe fallar"})
+            verificar("anular_entrada con stock insuficiente: error estructurado",
+                      r.get("codigo") == "STOCK_INSUFICIENTE" and "error" in r,
+                      json.dumps(r))
+
+            # ── 11. Auditoría consultable ──
+            r = await llamar(s, "listar_auditoria", {
+                "dominio": "gasto", "texto": "anuló", "limite": 10})
+            eventos = r.get("eventos") or []
+            verificar("listar_auditoria: clave, quién, motivo y antes/después",
+                      bool(eventos) and eventos[0].get("clave_id") == id_key
+                      and "agente_ia" in (eventos[0].get("quien") or "")
+                      and eventos[0].get("motivo"),
+                      json.dumps(eventos, default=str)[:400])
+            r = await llamar(s, "listar_auditoria", {"accion": "deshacer"})
+            verificar("listar_auditoria registra el deshacer",
+                      any(e.get("accion") == "deshacer" for e in r.get("eventos", [])),
+                      json.dumps(r)[:300])
+
+            # ── 12. descartar_borrador ──
+            r = await llamar(s, "proponer_gasto", {
+                "monto": 10, "categoria": "Otros", "descripcion": "borrador a descartar"})
+            b = r.get("borrador_id", "")
+            r = await llamar(s, "descartar_borrador", {"borrador_id": b})
+            verificar("descartar_borrador: ok", r.get("ok") is True, json.dumps(r))
+            r = await llamar(s, "confirmar_gasto", {"borrador_id": b})
+            verificar("borrador descartado no se puede confirmar", "error" in r,
+                      json.dumps(r))
+
+            # ── 13. Filtros de ventas_recientes (texto/monto/anuladas) ──
+            r = await llamar(s, "ventas_recientes", {
+                "periodo": "todo", "texto": "Camisa", "monto_min": 150,
+                "monto_max": 300, "incluir_anuladas": True, "limite": 50})
+            verificar("ventas_recientes: filtros de texto, monto y anuladas",
+                      isinstance(r.get("ventas"), list)
+                      and all(150 <= v["total"] <= 300 for v in r.get("ventas", [])),
+                      json.dumps(r)[:250])
+
+    claves_db.cambiar_ver_costos(id_key, TENANT_A, False)
+
+
 def prueba_http():
     print("\n-- HTTP plano --")
     r = httpx.get(f"{BASE}/")
@@ -1465,6 +1830,7 @@ async def main():
     prueba_http()
     await prueba_compuestos()
     await prueba_variaciones()
+    await prueba_p0_agente_gerente()
 
     print("\n" + "=" * 60)
     if FALLOS:

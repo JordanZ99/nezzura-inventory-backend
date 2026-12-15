@@ -36,6 +36,7 @@ ROLES = {
             "listar_productos",
             "listar_categorias",
             "datos_para_publicar",
+            "ver_producto",
         ),
         "instrucciones": (
             "Tu rol es PUBLICAR: cuando el dueño pida publicar o promocionar "
@@ -60,6 +61,11 @@ ROLES = {
             "top_vendidos",
             "stock_actual",
             "listar_productos",
+            "ver_producto",
+            "listar_gastos",
+            "ver_gasto",
+            "ver_venta",
+            "listar_auditoria",
         ),
         "instrucciones": (
             "Tu rol es ANALIZAR el negocio con datos REALES del gestor: usa "
@@ -69,8 +75,10 @@ ROLES = {
             "(una begonia chica y una grande van separadas, con el stock de su "
             "talla): úsalo para decir cuál presentación se vende más. NUNCA "
             "inventes cifras: si un periodo no tiene ventas, la respuesta es "
-            "que no hay registros. Los costos por producto solo aparecen si la "
-            "clave tiene permiso 'ver costos'."
+            "que no hay registros. ventas_recientes acepta filtros de texto, "
+            "fechas y monto; ver_producto/ver_gasto/ver_venta leen por ID y "
+            "listar_auditoria muestra quién hizo qué y cuándo. Los costos por "
+            "producto solo aparecen si la clave tiene permiso 'ver costos'."
         ),
     },
     # ── DISEÑADOR: fotos del catálogo (nuevo). Escritura SOLO de imágenes.
@@ -81,6 +89,7 @@ ROLES = {
             "buscar_productos",
             "listar_productos",
             "datos_para_publicar",
+            "ver_producto",
             "config_catalogo",
             "estilos_foto",
             "adjuntar_imagen",
@@ -112,6 +121,7 @@ ROLES = {
             "listar_productos",
             "stock_actual",
             "listar_categorias",
+            "ver_producto",
             "ver_receta",
             "estilos_foto",
             "proponer_producto",
@@ -126,6 +136,13 @@ ROLES = {
             "ver_importacion",
             "confirmar_importacion",
             "descartar_importacion",
+            "listar_gastos",
+            "ver_gasto",
+            "ver_venta",
+            "listar_auditoria",
+            "descartar_borrador",
+            "deshacer_ultima_accion",
+            "confirmar_anulacion",
         ),
         "instrucciones": (
             "Tu rol es CREAR Y MANTENER productos: SIEMPRE proponer_* "
@@ -164,7 +181,10 @@ ROLES = {
             "abrir_importacion y guarda los renglones en tandas de 1-50 con "
             "agregar_renglones (accion 'crear', 'restock', 'contar' o 'auto'). "
             "La bandeja vive en el servidor 48 h y es del negocio: otra persona "
-            "puede seguir agregando tramos. Si 'auto' deja una fila en DUDA "
+            "puede seguir agregando tramos. Lee la ficha exacta con ver_producto "
+            "(ligero, sin fotos salvo incluir_fotos=true), consulta la auditoría "
+            "con listar_auditoria y descarta un borrador pendiente con "
+            "descartar_borrador. Si 'auto' deja una fila en DUDA "
             "(el producto ya existe y no sabes si la cantidad es conteo o "
             "restock), pregúntale al dueño y reenvía esa fila con la acción "
             "correcta. Revisa ver_importacion y solo si el dueño aprueba llama "
@@ -183,10 +203,21 @@ ROLES = {
         "nivel": 3,
         "tools": (
             "buscar_productos",
+            "ver_producto",
             "proponer_venta",
             "confirmar_venta",
             "proponer_gasto",
             "confirmar_gasto",
+            "listar_gastos",
+            "ver_gasto",
+            "ver_venta",
+            "anular_gasto",
+            "eliminar_gasto",
+            "anular_venta",
+            "deshacer_ultima_accion",
+            "confirmar_anulacion",
+            "descartar_borrador",
+            "listar_auditoria",
         ),
         "instrucciones": (
             "Tu rol es REGISTRAR VENTAS: cuando el dueño te diga qué vendió o "
@@ -211,7 +242,15 @@ ROLES = {
             "o regístralo como venta libre con su motivo. Vender más del "
             "stock está permitido y el desglose lo avisa. Nunca inventes un "
             "renglón, un producto_id ni un precio; si un renglón es "
-            "ilegible, dilo en la misma pregunta única."
+            "ilegible, dilo en la misma pregunta única. "
+            "GASTOS Y CORRECCIONES: listar_gastos y ver_gasto leen la caja; "
+            "proponer_edicion tipo 'gasto'/'venta' corrige (el costo de venta "
+            "solo con permiso ver_costos). anular_gasto, eliminar_gasto, "
+            "anular_venta (venta_id o orden_id + motivo) y deshacer_ultima_accion "
+            "son DESTRUCTIVOS: primero devuelven borrador con diff y se aplican "
+            "solo con confirmar_anulacion. Verifica con ver_gasto/ver_venta/"
+            "ver_entrada/listar_auditoria. En venta libre envía costo_unitario "
+            "si lo conoces para que la ganancia quede real."
         ),
     },
     # ── COMPRAS: entradas de inventario (restock) por chat. ──
@@ -225,8 +264,15 @@ ROLES = {
             "buscar_productos",
             "stock_actual",
             "listar_categorias",
+            "ver_producto",
             "proponer_entrada",
             "confirmar_entrada",
+            "ver_entrada",
+            "anular_entrada",
+            "deshacer_ultima_accion",
+            "confirmar_anulacion",
+            "descartar_borrador",
+            "listar_auditoria",
         ),
         "instrucciones": (
             "Tu rol es RESTOCKEAR el inventario: cuando el dueño te diga qué "
@@ -243,7 +289,10 @@ ROLES = {
             "el stock entra al lote de esa talla. Solo productos físicos "
             "existentes: si el producto no existe, créalo con "
             "proponer_producto primero (si tu clave incluye ese permiso); si "
-            "no, avísale al dueño."
+            "no, avísale al dueño. Cada confirmar_entrada devuelve un "
+            "entrada_id: con ver_entrada lo consultas y con anular_entrada "
+            "(motivo obligatorio → confirmar_anulacion) reviertes la entrada "
+            "si el lote todavía conserva esas unidades."
         ),
     },
 }

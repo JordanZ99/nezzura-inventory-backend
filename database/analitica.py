@@ -92,7 +92,7 @@ def _q_todo(
               COUNT(*) FILTER (WHERE {_pendiente()}{f_g}) AS pend_n,
               COALESCE(SUM(monto) FILTER (WHERE {_gasto_real()}
                        AND fecha_negocio >= %s AND fecha_negocio < %s), 0) AS gastos_mes
-            FROM gastos WHERE tenant_id = %s
+            FROM gastos WHERE tenant_id = %s AND eliminado_en IS NULL
         ) x) AS gastos,
 
         (SELECT COALESCE(jsonb_agg(to_json(t)), '[]'::jsonb) FROM (
@@ -117,7 +117,7 @@ def _q_todo(
 
         (SELECT COALESCE(jsonb_agg(to_json(t)), '[]'::jsonb) FROM (
             SELECT categoria, COALESCE(SUM(monto), 0) AS monto
-            FROM gastos WHERE tenant_id = %s AND {_gasto_real()}{f_g} GROUP BY categoria
+            FROM gastos WHERE tenant_id = %s AND eliminado_en IS NULL AND {_gasto_real()}{f_g} GROUP BY categoria
         ) t) AS categorias,
 
         (SELECT COALESCE(jsonb_agg(to_json(t)), '[]'::jsonb) FROM (

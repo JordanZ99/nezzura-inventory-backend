@@ -1810,6 +1810,7 @@ def confirmar_importacion(
                     "conteo_id": conteo_id,
                     "aplicada_parcial": bool(quedan),
                 },
+                clave_id=clave_id,
             )
         except Exception:
             pass

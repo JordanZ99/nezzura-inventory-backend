@@ -157,7 +157,7 @@ def _calcular_monto_porcentaje(tenant_id: str, regla: dict, cur) -> float:
     # negocio capturado al registrar, comparación directa sin conversión de zona.
     cur.execute(
         "SELECT COALESCE(SUM(monto), 0) AS total FROM gastos "
-        "WHERE tenant_id = %s "
+        "WHERE tenant_id = %s AND eliminado_en IS NULL "
         "AND fecha_negocio >= %s::date AND fecha_negocio <= %s::date",
         (tenant_id, inicio, fin)
     )
@@ -489,7 +489,7 @@ def estimar_monto(regla_id: str, tenant_id: str) -> dict:
 
             cur.execute(
                 "SELECT COALESCE(SUM(monto), 0) AS total FROM gastos "
-                "WHERE tenant_id = %s "
+                "WHERE tenant_id = %s AND eliminado_en IS NULL "
                 "AND fecha::date >= %s::date AND fecha::date <= %s::date",
                 (tenant_id, inicio, fin)
             )

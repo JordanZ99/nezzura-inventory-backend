@@ -75,7 +75,7 @@ def resumen_periodo(
         "COALESCE(SUM(monto) FILTER (WHERE lower(COALESCE(estado, '')) "
         "         NOT IN ('pendiente', 'descartado')), 0) AS total_gastos, "
         "COALESCE(SUM(monto) FILTER (WHERE lower(COALESCE(estado, '')) = 'pendiente'), 0) AS gastos_pendientes "
-        "FROM gastos WHERE Tenant_ID = %s" + f_g,
+        "FROM gastos WHERE Tenant_ID = %s AND eliminado_en IS NULL" + f_g,
         (tenant_id,) + p_g
     )[0]
 
@@ -200,7 +200,7 @@ def serie_periodo(tenant_id: str, granularidad: str, desde_ts, hasta_ts, desde_d
         "SELECT date_trunc('" + gran_sql + "', fecha_negocio::timestamp) AS bucket, "
         "COALESCE(SUM(monto) FILTER (WHERE lower(COALESCE(estado, '')) "
         "         NOT IN ('pendiente', 'descartado')), 0) AS gastos "
-        "FROM gastos WHERE Tenant_ID = %s" + f_g + " GROUP BY 1",
+        "FROM gastos WHERE Tenant_ID = %s AND eliminado_en IS NULL" + f_g + " GROUP BY 1",
         (tenant_id,) + p_g
     )
 

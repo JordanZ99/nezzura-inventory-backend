@@ -21,11 +21,16 @@
 #     productos y solo toque lotes.
 # ==============================================================================
 
+import uuid
+
+from psycopg2.extras import RealDictCursor
+
 from database import mcp_borradores
 from database.actividad import registrar_actividad
-from database.conexion import query
+from database.conexion import execute, get_conn, query, release_conn
 from database.helpers import hoy_negocio
 from database.lotes import agregar_lote
+from database.movimientos import registrar_movimiento_inventario
 # La resolución del producto y la validación de fecha son EXACTAMENTE las de
 # las ventas (misma expresión de precio de lotes, misma regla de fecha): una
 # sola fuente de verdad para ambos flujos de escritura del conector.
@@ -300,11 +305,13 @@ def proponer_entrada(
     }
 
 
-def confirmar_entrada(tenant_id: str, datos: dict) -> dict:
+def confirmar_entrada(tenant_id: str, datos: dict, clave_id: int | None = None) -> dict:
     """
     Aplica la entrada con el MISMO motor del gestor (agregar_lote: fusión de
-    lote o lote nuevo, ledger de movimientos). El upsert de productos recibe
-    los valores ACTUALES del producto para no pisar nada.
+    lote o lote nuevo, ledger de movimientos) y registra la entrada en
+    mcp_entradas para poder verla y anularla por ID (ver_entrada/anular_entrada).
+    El upsert de productos recibe los valores ACTUALES del producto para no
+    pisar nada.
     """
     if datos.get("tipo") != "entrada_inventario":
         tipo = datos.get("tipo") or "crear_producto"
@@ -327,35 +334,64 @@ def confirmar_entrada(tenant_id: str, datos: dict) -> dict:
     if (prod.get("estado") or "Activo") != "Activo":
         return {"error": f"'{nombre_real}' está inactivo: reactívalo antes de restockear."}
 
-    resultado = agregar_lote(
-        producto=nombre_real,
-        # Valores ACTUALES: el upsert queda no-op en productos y solo toca lotes.
-        descripcion=str(prod.get("descripcion") or "").strip(),
-        costo=float(datos["costo"]),
-        precio_venta=float(datos["precio_venta"]),
-        stock=float(datos["cantidad"]),
-        imagen=str(prod.get("imagen") or "No hay foto"),
-        categoria=["General"],  # solo aplicaría a productos NUEVOS (aquí imposible)
-        tenant_id=tenant_id,
-        variacion=str(datos.get("variacion") or ""),
-        etiqueta=str(datos.get("etiqueta") or ""),
+    entrada_id = str(uuid.uuid4())
+    cantidad = float(datos["cantidad"])
+    costo = float(datos["costo"])
+    precio_venta = float(datos["precio_venta"])
+    execute(
+        "INSERT INTO mcp_entradas "
+        "(id, tenant_id, clave_id, producto_id, producto, variacion, etiqueta, "
+        "cantidad, costo, precio_venta) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            entrada_id, tenant_id, clave_id, producto_id, nombre_real,
+            str(datos.get("variacion") or "") or None,
+            str(datos.get("etiqueta") or "") or None,
+            cantidad, costo, precio_venta,
+        ),
     )
+
+    try:
+        resultado = agregar_lote(
+            producto=nombre_real,
+            # Valores ACTUALES: el upsert queda no-op en productos y solo toca lotes.
+            descripcion=str(prod.get("descripcion") or "").strip(),
+            costo=costo,
+            precio_venta=precio_venta,
+            stock=cantidad,
+            imagen=str(prod.get("imagen") or "No hay foto"),
+            categoria=["General"],  # solo aplicaría a productos NUEVOS (aquí imposible)
+            tenant_id=tenant_id,
+            variacion=str(datos.get("variacion") or ""),
+            etiqueta=str(datos.get("etiqueta") or ""),
+            referencia_id=entrada_id,
+        )
+    except Exception as e:
+        execute("DELETE FROM mcp_entradas WHERE id = %s AND tenant_id = %s",
+                (entrada_id, tenant_id))
+        return {"error": f"No se pudo aplicar la entrada: {e}"}
     if resultado.get("ok") is False:
+        execute("DELETE FROM mcp_entradas WHERE id = %s AND tenant_id = %s",
+                (entrada_id, tenant_id))
         return {"error": resultado.get("mensaje") or "No se pudo aplicar la entrada."}
 
     accion = resultado.get("accion")
+    id_lote = resultado.get("id_lote")
+    execute(
+        "UPDATE mcp_entradas SET id_lote = %s WHERE id = %s AND tenant_id = %s",
+        (id_lote, entrada_id, tenant_id),
+    )
     stock_despues = float(query(_SQL_STOCK, (producto_id, tenant_id))[0].get("stock") or 0)
-    costo = float(datos["costo"])
-    cantidad = float(datos["cantidad"])
 
     detalle = {
         "origen": "agente_ia",
         "accion_lote": accion,
         "cantidad": cantidad,
-        "precio_venta": float(datos["precio_venta"]),
+        "precio_venta": precio_venta,
+        "entrada_id": entrada_id,
     }
-    if resultado.get("id_lote"):
-        detalle["id_lote"] = resultado["id_lote"]
+    if id_lote:
+        detalle["id_lote"] = id_lote
     if datos.get("nota"):
         detalle["nota"] = datos["nota"]
     resumen = (
@@ -364,23 +400,176 @@ def confirmar_entrada(tenant_id: str, datos: dict) -> dict:
     )
     try:
         registrar_actividad(
-            tenant_id, "producto", "lote", "crear",
+            tenant_id, "producto", "entrada", "crear",
             resumen=resumen,
-            entidad_id=producto_id,
+            entidad_id=entrada_id,
             detalle=detalle,
+            clave_id=clave_id,
         )
     except Exception:
         pass
 
     respuesta = {
         "ok": True,
+        "id": entrada_id,
+        "entrada_id": entrada_id,
+        "id_lote": id_lote,
+        "estado": "activa",
         "producto": nombre_real,
         "accion": accion,
         "cantidad_agregada": cantidad,
         "stock_despues": stock_despues,
         "siguiente_paso": (
             "Entrada aplicada. Dile al dueño cuánto subió el stock de "
-            f"'{nombre_real}' (ahora tiene {stock_despues:g})."
+            f"'{nombre_real}' (ahora tiene {stock_despues:g}) y guarda el "
+            "entrada_id para verla o anularla."
         ),
     }
     return respuesta
+
+
+def ver_entrada(tenant_id: str, entrada_id: str, con_costos: bool = False) -> dict:
+    """Ficha de una entrada de inventario hecha por MCP (por id)."""
+    entrada_id = str(entrada_id or "").strip()
+    if not entrada_id:
+        return {"error": "Envía el entrada_id."}
+    try:
+        uuid.UUID(entrada_id)
+    except ValueError:
+        return {"error": f"El entrada_id '{entrada_id}' no tiene formato válido (UUID).",
+                "codigo": "ID_INVALIDO", "campo": "entrada_id"}
+    filas = query(
+        "SELECT e.id, e.producto_id, e.producto, e.variacion, e.etiqueta, "
+        "e.cantidad, e.costo, e.precio_venta, e.id_lote, e.creada_en, "
+        "e.anulada_en, e.motivo_anulacion, e.clave_id, "
+        "l.Stock_Lote AS stock_lote, l.Estado AS estado_lote "
+        "FROM mcp_entradas e "
+        "LEFT JOIN lotes l ON l.ID_Lote = e.id_lote AND l.tenant_id = e.tenant_id "
+        "WHERE e.id = %s::uuid AND e.tenant_id = %s",
+        (entrada_id, tenant_id),
+    )
+    if not filas:
+        return {"error": f"No existe una entrada con id {entrada_id}."}
+    f = filas[0]
+    item = {
+        "id": str(f["id"]),
+        "producto_id": f.get("producto_id"),
+        "producto": f.get("producto"),
+        "variacion": f.get("variacion"),
+        "etiqueta": f.get("etiqueta"),
+        "cantidad": round(float(f.get("cantidad") or 0), 3),
+        "precio_venta": round(float(f.get("precio_venta") or 0), 2),
+        "id_lote": f.get("id_lote"),
+        "stock_actual_lote": (
+            round(float(f["stock_lote"]), 3) if f.get("stock_lote") is not None else None
+        ),
+        "estado": "anulada" if f.get("anulada_en") else "activa",
+        "creada_en": f.get("creada_en"),
+        "anulada_en": f.get("anulada_en"),
+        "motivo_anulacion": f.get("motivo_anulacion"),
+    }
+    if con_costos:
+        item["costo_unitario"] = round(float(f.get("costo") or 0), 2)
+        item["costo_total"] = round(float(f.get("costo") or 0) * float(f.get("cantidad") or 0), 2)
+    return item
+
+
+def anular_entrada_ejecutar(
+    tenant_id: str, entrada_id: str, motivo: str,
+    clave_id: int | None = None, accion_log: str = "anular",
+) -> dict:
+    """
+    Anula una entrada MCP en UNA transacción: valida que el lote todavía tenga
+    stock suficiente para revertirla (si ya se vendió, error estructurado y NO
+    se toca nada), resta la cantidad del lote exacto y deja el movimiento en el
+    ledger y la actividad en la auditoría.
+    """
+    motivo = str(motivo or "").strip()
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                "SELECT * FROM mcp_entradas WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
+                (entrada_id, tenant_id),
+            )
+            e = cur.fetchone()
+            if not e:
+                conn.rollback()
+                return {"error": "No existe la entrada indicada.", "codigo": "ENTRADA_NO_ENCONTRADA"}
+            if e.get("anulada_en"):
+                conn.rollback()
+                return {"error": "La entrada ya estaba anulada.", "codigo": "YA_ANULADA"}
+            id_lote = e.get("id_lote")
+            cantidad = float(e.get("cantidad") or 0)
+            cur.execute(
+                "SELECT ID_Lote AS id_lote, Stock_Lote AS stock FROM lotes "
+                "WHERE ID_Lote = %s AND tenant_id = %s FOR UPDATE",
+                (id_lote, tenant_id),
+            )
+            lote = cur.fetchone()
+            if not lote:
+                conn.rollback()
+                return {
+                    "error": f"El lote {id_lote} de la entrada ya no existe: no se puede revertir sin inventario parcial.",
+                    "codigo": "LOTE_NO_EXISTE",
+                }
+            stock_actual = float(lote.get("stock") or 0)
+            if stock_actual + 1e-9 < cantidad:
+                conn.rollback()
+                return {
+                    "error": (
+                        f"No se puede anular la entrada: el lote {id_lote} tiene "
+                        f"{stock_actual:g} u. y la entrada fue de {cantidad:g} u. "
+                        "Parte de ese stock ya se movió."
+                    ),
+                    "codigo": "STOCK_INSUFICIENTE",
+                    "stock_actual": stock_actual,
+                    "cantidad_entrada": cantidad,
+                }
+            stock_despues = round(stock_actual - cantidad, 3)
+            cur.execute(
+                "UPDATE lotes SET Stock_Lote = %s WHERE ID_Lote = %s AND tenant_id = %s",
+                (stock_despues, id_lote, tenant_id),
+            )
+            cur.execute(
+                "UPDATE mcp_entradas SET anulada_en = now(), motivo_anulacion = %s "
+                "WHERE id = %s::uuid AND tenant_id = %s",
+                (motivo, entrada_id, tenant_id),
+            )
+            registrar_movimiento_inventario(
+                tenant_id, e["producto"], "salida", "anulacion", -cantidad,
+                id_lote=id_lote, referencia_id=entrada_id,
+                concepto=f"Anulación de entrada: {motivo}", conn=cur.connection,
+            )
+            registrar_actividad(
+                tenant_id, "producto", "entrada", accion_log,
+                resumen=(
+                    f"El agente IA {'deshizo' if accion_log == 'deshacer' else 'anuló'} "
+                    f"la entrada de '{e['producto']}' (+{cantidad:g} u.): {motivo}"
+                ),
+                entidad_id=entrada_id,
+                detalle={
+                    "origen": "agente_ia",
+                    "producto": e["producto"],
+                    "cantidad": cantidad,
+                    "id_lote": id_lote,
+                    "stock_antes": stock_actual,
+                    "stock_despues": stock_despues,
+                },
+                conn=cur.connection,
+                clave_id=clave_id,
+                motivo=motivo,
+            )
+        conn.commit()
+        return {
+            "ok": True,
+            "id": entrada_id,
+            "entrada_id": entrada_id,
+            "estado": "anulada",
+            "stock_despues": stock_despues,
+        }
+    except Exception as ex:
+        conn.rollback()
+        return {"error": f"No se pudo anular la entrada: {ex}"}
+    finally:
+        release_conn(conn)

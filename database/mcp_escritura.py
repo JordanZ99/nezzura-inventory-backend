@@ -309,7 +309,7 @@ def proponer(tenant_id: str, clave_id: int, datos_crudos: dict) -> dict:
     }
 
 
-def confirmar(tenant_id: str, datos: dict) -> dict:
+def confirmar(tenant_id: str, datos: dict, clave_id: int | None = None) -> dict:
     """Crea el producto desde el borrador consumido. El Historial queda en
     registrar_actividad (productos.py) con origen 'agente_ia'."""
     if datos.get("tipo") not in (None, "crear_producto"):
@@ -351,6 +351,7 @@ def confirmar(tenant_id: str, datos: dict) -> dict:
             recetas=datos["recetas"] if es_compuesto else None,
             visible_en_catalogo=datos.get("visible_en_catalogo"),
             origen="agente_ia",
+            clave_id=clave_id,
         )
     except Exception as e:
         return {"error": f"No se pudo crear el producto: {e}"}
@@ -362,8 +363,10 @@ def confirmar(tenant_id: str, datos: dict) -> dict:
     producto_id = resultado.get("id")
     respuesta = {
         "ok": True,
+        "id": producto_id,
         "producto_id": producto_id,
         "tipo": tipo,
+        "estado": "Activo",
         "resumen": _resumen_legible(datos),
         "nota": (
             "El producto ya existe en tu inventario y quedó registrado en el "
@@ -422,7 +425,10 @@ _CAMPOS_PRODUCTO = (
     "visible_en_catalogo", "tamano_cm", "codigo_interno", "codigo_barras",
     "ubicacion", "categoria", "variaciones", "variaciones_nuevas",
 )
-_CAMPOS_VENTA = ("fecha", "cantidad", "precio_real")
+_CAMPOS_VENTA = (
+    "fecha", "cantidad", "precio_real", "costo_unitario",
+    "producto_id", "producto", "variacion",
+)
 _CAMPOS_GASTO = ("monto", "categoria", "descripcion")
 
 _ESTADOS_PRODUCTO = ("Activo", "Inactivo")
@@ -628,9 +634,11 @@ def _validar_variaciones_nuevas(
 
 def _venta_actual(tenant_id: str, venta_id: int) -> dict | None:
     filas = query(
-        "SELECT id, Producto AS producto, Fecha AS fecha, fecha_ts, "
+        "SELECT id, Producto AS producto, producto_id, Fecha AS fecha, fecha_ts, "
         "Cantidad AS cantidad, Precio_Real AS precio_real, "
-        "Costo_Unitario AS costo_unitario, tipo_producto "
+        "Costo_Unitario AS costo_unitario, tipo_producto, variacion, "
+        "COALESCE(descripcion, '') AS descripcion, categoria, "
+        "Precio_Lista AS precio_lista, ID_Lote AS id_lote, n_ticket "
         "FROM ventas WHERE id = %s AND tenant_id = %s "
         "AND estado != 'Inactivo'",
         (venta_id, tenant_id),
@@ -642,7 +650,7 @@ def _gasto_actual(tenant_id: str, gasto_id: int) -> dict | None:
     filas = query(
         "SELECT id, Monto AS monto, Categoria AS categoria, "
         "COALESCE(Descripcion, '') AS descripcion "
-        "FROM gastos WHERE id = %s AND Tenant_ID = %s",
+        "FROM gastos WHERE id = %s AND Tenant_ID = %s AND eliminado_en IS NULL",
         (gasto_id, tenant_id),
     )
     return filas[0] if filas else None
@@ -669,7 +677,7 @@ def proponer_edicion(
     if tipo == "producto":
         resultado = _proponer_edicion_producto(tenant_id, entidad_id, cambios, con_costos)
     elif tipo == "venta":
-        resultado = _proponer_edicion_venta(tenant_id, entidad_id, cambios)
+        resultado = _proponer_edicion_venta(tenant_id, entidad_id, cambios, con_costos)
     else:
         resultado = _proponer_edicion_gasto(tenant_id, entidad_id, cambios)
 
@@ -851,7 +859,9 @@ def _proponer_edicion_producto(
     }
 
 
-def _proponer_edicion_venta(tenant_id: str, venta_id: int, cambios: dict) -> dict:
+def _proponer_edicion_venta(
+    tenant_id: str, venta_id: int, cambios: dict, con_costos: bool = False,
+) -> dict:
     actual = _venta_actual(tenant_id, venta_id)
     if actual is None:
         return {"error": f"No existe una venta activa con id {venta_id}."}
@@ -866,7 +876,20 @@ def _proponer_edicion_venta(tenant_id: str, venta_id: int, cambios: dict) -> dic
     fecha = _texto(actual.get("fecha"))
     cantidad = _stock_simple(actual.get("cantidad"))
     precio = _num_simple(actual.get("precio_real"))
+    costo = _num_simple(actual.get("costo_unitario"))
     diff: dict = {}
+
+    if "costo_unitario" in cambios:
+        if not con_costos:
+            return {"error": (
+                "Editar el costo_unitario requiere el permiso 'ver costos': "
+                "pídele al dueño que lo active en esta clave."
+            )}
+        if (actual.get("tipo_producto") or "stock") == "compuesto":
+            return {"error": (
+                "El costo de un compuesto se calcula con su receta: no se edita "
+                "directo (cambia los materiales con proponer_receta)."
+            )}
 
     try:
         if "fecha" in cambios:
@@ -881,23 +904,116 @@ def _proponer_edicion_venta(tenant_id: str, venta_id: int, cambios: dict) -> dic
             if resueltos_cant is None:
                 return {"error": "La cantidad debe ser un número."}
             if resueltos_cant <= 0:
-                return {"error": (
-                    "La cantidad debe ser mayor a 0. La anulación de una venta "
-                    "completa todavía no está disponible desde el conector."
-                )}
+                return {"error": "La cantidad debe ser mayor a 0."}
         else:
             resueltos_cant = cantidad
         if "precio_real" in cambios:
             resueltos_precio = _num(cambios["precio_real"], "precio_real")
         else:
             resueltos_precio = precio
+        if "costo_unitario" in cambios:
+            resueltos_costo = _num(cambios["costo_unitario"], "costo_unitario")
+        else:
+            resueltos_costo = costo
     except ValueError as e:
         return {"error": str(e)}
+
+    # ── Cambio de producto/variación: se resuelve contra la BD (nunca un id
+    # inventado). El motor de ventas hará la transacción única que devuelve el
+    # stock del renglón viejo y consume el nuevo bajo la misma orden/ticket.
+    viejo_pid = actual.get("producto_id")
+    viejo_prod = actual.get("producto")
+    viejo_tipo = actual.get("tipo_producto") or "stock"
+    viejo_var = (actual.get("variacion") or "").strip() or None
+    producto_nuevo = None
+    variacion_nueva = viejo_var
+
+    if "producto_id" in cambios and "producto" in cambios:
+        return {"error": "Envía producto_id O producto (nombre exacto), no ambos."}
+
+    if "producto_id" in cambios or "producto" in cambios:
+        if "producto_id" in cambios:
+            try:
+                pid_nuevo = int(cambios["producto_id"])
+            except (TypeError, ValueError):
+                return {"error": "El producto_id debe ser un número."}
+            filas = query(
+                "SELECT id, Producto AS producto, COALESCE(tipo_producto,'stock') AS tipo_producto, "
+                "COALESCE(Estado,'Activo') AS estado FROM productos "
+                "WHERE id = %s AND tenant_id = %s",
+                (pid_nuevo, tenant_id),
+            )
+        else:
+            nombre_nuevo = _texto(cambios["producto"])
+            if not nombre_nuevo:
+                return {"error": "El nombre del producto no puede ir vacío."}
+            filas = query(
+                "SELECT id, Producto AS producto, COALESCE(tipo_producto,'stock') AS tipo_producto, "
+                "COALESCE(Estado,'Activo') AS estado FROM productos "
+                "WHERE lower(Producto) = lower(%s) AND tenant_id = %s",
+                (nombre_nuevo, tenant_id),
+            )
+        if not filas:
+            return {"error": "No existe el producto indicado en el inventario."}
+        p = filas[0]
+        if p.get("estado") != "Activo":
+            return {"error": f"'{p['producto']}' está inactivo: no se puede usar en una venta."}
+        if p.get("tipo_producto") not in ("stock", "compuesto"):
+            return {"error": "Solo se puede cambiar a un producto de stock o compuesto."}
+        producto_nuevo = p
+    elif "variacion" in cambios:
+        # Cambiar solo la presentación del mismo producto también requiere
+        # devolver/consumir stock, así que entra por el mismo motor.
+        filas = query(
+            "SELECT id, Producto AS producto, COALESCE(tipo_producto,'stock') AS tipo_producto, "
+            "COALESCE(Estado,'Activo') AS estado FROM productos "
+            "WHERE id = %s AND tenant_id = %s",
+            (viejo_pid, tenant_id),
+        )
+        producto_nuevo = filas[0] if filas else None
+
+    swap = False
+    if producto_nuevo is not None:
+        if "variacion" in cambios:
+            variacion_nueva = _texto(cambios.get("variacion")) or None
+        elif producto_nuevo["id"] != viejo_pid:
+            variacion_nueva = None  # producto nuevo: la variación se pide explícita
+        # Validar variaciones del producto destino
+        vars_dest = query(
+            "SELECT nombre FROM producto_variaciones WHERE producto_id = %s AND tenant_id = %s",
+            (producto_nuevo["id"], tenant_id),
+        )
+        nombres_var = [v["nombre"] for v in vars_dest]
+        if nombres_var:
+            if not variacion_nueva:
+                return {"error": (
+                    f"'{producto_nuevo['producto']}' tiene variaciones "
+                    f"({', '.join(nombres_var)}): indica 'variacion'."
+                )}
+            match = next((n for n in nombres_var if n.lower() == variacion_nueva.lower()), None)
+            if not match:
+                return {"error": (
+                    f"La variación '{variacion_nueva}' no existe para "
+                    f"'{producto_nuevo['producto']}'. Existentes: {', '.join(nombres_var)}."
+                )}
+            variacion_nueva = match
+        elif variacion_nueva and "variacion" in cambios:
+            return {"error": f"'{producto_nuevo['producto']}' no tiene variaciones: quita 'variacion'."}
+        if producto_nuevo["tipo_producto"] == "compuesto" and variacion_nueva:
+            # mcp_cobro acepta la variación del compuesto solo si existe; aquí
+            # la validación profunda de receta la hace el motor al confirmar.
+            pass
+        swap = bool(
+            producto_nuevo["id"] != viejo_pid
+            or (variacion_nueva or None) != viejo_var
+        )
 
     if _round_cmp(cantidad, resueltos_cant) is False:
         diff["cantidad"] = [cantidad, resueltos_cant]
     if _round_cmp(precio, resueltos_precio) is False:
         diff["precio_real"] = [precio, resueltos_precio]
+    if _round_cmp(costo, resueltos_costo) is False:
+        diff["costo_unitario"] = [costo, resueltos_costo]
     from database.helpers import fecha_negocio_de
     try:
         if fecha_negocio_de(fecha, tenant_id) != fecha_negocio_de(resueltos_fecha, tenant_id):
@@ -905,21 +1021,45 @@ def _proponer_edicion_venta(tenant_id: str, venta_id: int, cambios: dict) -> dic
     except Exception:
         diff["fecha"] = [fecha, resueltos_fecha]
 
+    if swap and producto_nuevo is not None:
+        if producto_nuevo["id"] != viejo_pid:
+            diff["producto"] = [viejo_prod, producto_nuevo["producto"]]
+        if (variacion_nueva or None) != viejo_var:
+            diff["variacion"] = [viejo_var, variacion_nueva]
+        diff["stock"] = [
+            f"devuelve {cantidad:g} u. del renglón original ({viejo_prod})",
+            f"descuenta PEPS de '{producto_nuevo['producto']}' por {resueltos_cant:g} u.",
+        ]
+
     if not diff:
         return {"error": "Nada que editar: los valores nuevos son iguales a los actuales."}
 
-    return {
+    datos_borrador = {
+        "tipo": "editar_venta",
+        "entidad_id": venta_id,
+        "producto": actual.get("producto"),
+        "costo_unitario": _num_simple(actual.get("costo_unitario")),
         "datos": {
-            "tipo": "editar_venta",
-            "entidad_id": venta_id,
-            "producto": actual.get("producto"),
-            "costo_unitario": _num_simple(actual.get("costo_unitario")),
-            "datos": {
-                "fecha": resueltos_fecha,
-                "cantidad": resueltos_cant,
-                "precio_real": resueltos_precio,
-            },
+            "fecha": resueltos_fecha,
+            "cantidad": resueltos_cant,
+            "precio_real": resueltos_precio,
+            "costo_unitario": resueltos_costo,
         },
+        "anteriores": {
+            "fecha": fecha,
+            "cantidad": cantidad,
+            "precio_real": precio,
+            "costo_unitario": costo,
+        },
+    }
+    if swap and producto_nuevo is not None:
+        datos_borrador["producto_nuevo_id"] = producto_nuevo["id"]
+        datos_borrador["producto_nuevo"] = producto_nuevo["producto"]
+        datos_borrador["variacion_nueva"] = variacion_nueva
+        datos_borrador["swap_producto"] = True
+
+    return {
+        "datos": datos_borrador,
         "diff": diff,
         "resumen": f"Edición de la venta #{venta_id} ({actual.get('producto')}): {_diff_legible(diff)}",
     }
@@ -970,6 +1110,11 @@ def _proponer_edicion_gasto(tenant_id: str, gasto_id: int, cambios: dict) -> dic
                 "categoria": resueltos_cat,
                 "descripcion": resueltos_desc,
             },
+            "anteriores": {
+                "monto": monto,
+                "categoria": categoria,
+                "descripcion": descripcion,
+            },
         },
         "diff": diff,
         "resumen": f"Edición del gasto #{gasto_id}: {_diff_legible(diff)}",
@@ -999,18 +1144,18 @@ def _stock_simple(valor) -> float | None:
         return None
 
 
-def confirmar_edicion(tenant_id: str, datos: dict) -> dict:
+def confirmar_edicion(tenant_id: str, datos: dict, clave_id: int | None = None) -> dict:
     """Aplica la edición guardada en el borrador consumido. Cada edición
     queda en el Historial con atribución 'El agente IA editó...' (068)."""
     tipo = datos.get("tipo")
     if tipo == "crear_producto":
         return {"error": "Este borrador es una CREACIÓN: confírmalo con confirmar_producto."}
     if tipo == "editar_producto":
-        return _confirmar_edicion_producto(tenant_id, datos)
+        return _confirmar_edicion_producto(tenant_id, datos, clave_id=clave_id)
     if tipo == "editar_venta":
-        return _confirmar_edicion_venta(tenant_id, datos)
+        return _confirmar_edicion_venta(tenant_id, datos, clave_id=clave_id)
     if tipo == "editar_gasto":
-        return _confirmar_edicion_gasto(tenant_id, datos)
+        return _confirmar_edicion_gasto(tenant_id, datos, clave_id=clave_id)
     return {"error": "Borrador de edición desconocido."}
 
 
@@ -1081,7 +1226,9 @@ def _aplicar_variaciones(tenant_id: str, datos: dict) -> dict:
     return {"actualizadas": actualizadas, "creadas": creadas, "errores": errores}
 
 
-def _confirmar_edicion_producto(tenant_id: str, datos: dict) -> dict:
+def _confirmar_edicion_producto(
+    tenant_id: str, datos: dict, clave_id: int | None = None,
+) -> dict:
     base = datos.get("base") or {}
     cambios = datos.get("cambios") or {}
     producto_id = datos.get("entidad_id")
@@ -1123,6 +1270,7 @@ def _confirmar_edicion_producto(tenant_id: str, datos: dict) -> dict:
                          if es_compuesto and cambios.get("precio_venta") is not None
                          else None),
         origen="agente_ia",
+        clave_id=clave_id,
     )
     if not isinstance(resultado, dict) or not resultado.get("ok"):
         mensaje = (resultado or {}).get("mensaje") if isinstance(resultado, dict) else None
@@ -1131,11 +1279,14 @@ def _confirmar_edicion_producto(tenant_id: str, datos: dict) -> dict:
             "variaciones_actualizadas": cambios_var["actualizadas"] or None,
             "variaciones_creadas": cambios_var["creadas"] or None,
         }
+    estado_final = cambios.get("estado") or base.get("estado") or "Activo"
     respuesta = {
         "ok": True,
+        "id": producto_id,
         "entidad": "producto",
         "entidad_id": producto_id,
         "tipo": base.get("tipo_producto") or "stock",
+        "estado": estado_final,
         "nombre_final": resultado.get("producto"),
         "nota": "Los cambios ya están aplicados y quedaron en el Historial como hechos por el agente IA.",
     }
@@ -1146,8 +1297,11 @@ def _confirmar_edicion_producto(tenant_id: str, datos: dict) -> dict:
     return respuesta
 
 
-def _confirmar_edicion_venta(tenant_id: str, datos: dict) -> dict:
-    from database.ventas import actualizar_venta
+def _confirmar_edicion_venta(
+    tenant_id: str, datos: dict, clave_id: int | None = None,
+) -> dict:
+    from database.actividad import registrar_actividad
+    from database.ventas import actualizar_venta, reemplazar_producto_venta
 
     venta_id = datos.get("entidad_id")
     valores = datos.get("datos") or {}
@@ -1155,7 +1309,58 @@ def _confirmar_edicion_venta(tenant_id: str, datos: dict) -> dict:
     precio = float(valores.get("precio_real") or 0)
     if cantidad <= 0:
         return {"error": "La cantidad debe ser mayor a 0."}
-    costo = float(datos.get("costo_unitario") or 0)
+    costo = valores.get("costo_unitario")
+    if costo is None:
+        costo = datos.get("costo_unitario") or 0
+    costo = float(costo)
+
+    if datos.get("swap_producto"):
+        resultado = reemplazar_producto_venta(
+            venta_id=venta_id,
+            producto_nuevo_id=int(datos.get("producto_nuevo_id")),
+            producto_nuevo=str(datos.get("producto_nuevo") or ""),
+            variacion_nueva=datos.get("variacion_nueva"),
+            cantidad=cantidad,
+            precio_real=precio,
+            fecha=valores.get("fecha") or "",
+            tenant_id=tenant_id,
+            origen="agente_ia",
+            clave_id=clave_id,
+        )
+        if not isinstance(resultado, dict) or not resultado.get("ok"):
+            mensaje = (resultado or {}).get("mensaje") if isinstance(resultado, dict) else None
+            return {"error": f"No se pudo cambiar el producto de la venta: {mensaje or 'error desconocido'}"}
+        try:
+            registrar_actividad(
+                tenant_id, "venta", "venta", "editar",
+                resumen=(
+                    f"El agente IA cambió el producto de la venta #{venta_id}: "
+                    f"{datos.get('producto')} → {datos.get('producto_nuevo')}"
+                ),
+                entidad_id=venta_id,
+                detalle={
+                    "origen": "agente_ia",
+                    "producto": [datos.get("producto"), datos.get("producto_nuevo")],
+                    "variacion": [datos.get("variacion_nueva")],
+                    "ventas_nuevas": resultado.get("ventas_nuevas"),
+                },
+                clave_id=clave_id,
+            )
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "id": venta_id,
+            "entidad": "venta",
+            "entidad_id": venta_id,
+            "ventas_nuevas": resultado.get("ventas_nuevas") or [],
+            "estado": "Activo",
+            "nota": (
+                "La venta ya tiene el producto nuevo: el stock se recalculó, la "
+                "fecha, el pago y el ticket se conservaron y quedó en el Historial."
+            ),
+        }
+
     resultado = actualizar_venta(
         venta_id=venta_id,
         fecha=valores.get("fecha") or "",
@@ -1166,14 +1371,17 @@ def _confirmar_edicion_venta(tenant_id: str, datos: dict) -> dict:
         ganancia_bruta=round((precio - costo) * cantidad, 2),
         tenant_id=tenant_id,
         origen="agente_ia",
+        clave_id=clave_id,
     )
     if not isinstance(resultado, dict) or not resultado.get("ok"):
         mensaje = (resultado or {}).get("mensaje") if isinstance(resultado, dict) else None
         return {"error": f"No se pudo editar la venta: {mensaje or 'error desconocido'}"}
     return {
         "ok": True,
+        "id": venta_id,
         "entidad": "venta",
         "entidad_id": venta_id,
+        "estado": "Activo",
         "nota": (
             "La venta ya está editada: el stock se recalculó solo y quedó en "
             "el Historial como hecha por el agente IA."
@@ -1181,7 +1389,9 @@ def _confirmar_edicion_venta(tenant_id: str, datos: dict) -> dict:
     }
 
 
-def _confirmar_edicion_gasto(tenant_id: str, datos: dict) -> dict:
+def _confirmar_edicion_gasto(
+    tenant_id: str, datos: dict, clave_id: int | None = None,
+) -> dict:
     from database.gastos import actualizar_gasto
 
     gasto_id = datos.get("entidad_id")
@@ -1193,12 +1403,19 @@ def _confirmar_edicion_gasto(tenant_id: str, datos: dict) -> dict:
         descripcion=valores.get("descripcion") or "",
         tenant_id=tenant_id,
         origen="agente_ia",
+        clave_id=clave_id,
     )
     if not isinstance(resultado, dict) or not resultado.get("ok"):
         return {"error": "No se pudo editar el gasto."}
+    estado_fila = query(
+        "SELECT Estado AS estado FROM gastos WHERE id = %s AND Tenant_ID = %s",
+        (gasto_id, tenant_id),
+    )
     return {
         "ok": True,
+        "id": gasto_id,
         "entidad": "gasto",
         "entidad_id": gasto_id,
+        "estado": (estado_fila[0]["estado"] if estado_fila else None),
         "nota": "El gasto ya está editado y quedó en el Historial como hecho por el agente IA.",
     }

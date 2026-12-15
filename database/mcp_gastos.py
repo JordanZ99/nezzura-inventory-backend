@@ -17,11 +17,91 @@
 #     el agente es el que necesita auditoría).
 # ==============================================================================
 
+from datetime import date
+
 from database import mcp_borradores
 from database.actividad import registrar_actividad
-from database.gastos import insertar_gasto, listar_categorias_gasto
+from database.gastos import (
+    buscar_gastos,
+    get_gasto,
+    insertar_gasto,
+    listar_categorias_gasto,
+)
 from database.helpers import hoy_negocio
 from database.mcp_cobro import _validar_fecha
+
+
+def _fecha_filtro(valor, campo: str):
+    """'YYYY-MM-DD' → date (None si vacío). Error legible si es inválida."""
+    texto = str(valor or "").strip()
+    if not texto:
+        return None
+    try:
+        return date.fromisoformat(texto)
+    except ValueError:
+        raise ValueError(f"'{campo}' debe ser una fecha YYYY-MM-DD válida.")
+
+
+def listar_gastos(
+    tenant_id: str,
+    desde: str = "",
+    hasta: str = "",
+    categoria: str = "",
+    texto: str = "",
+    monto_min: float | None = None,
+    monto_max: float | None = None,
+    incluir_descartados: bool = False,
+    incluir_eliminados: bool = False,
+    pagina: int = 1,
+    limite: int = 20,
+) -> dict:
+    """Lista/busca gastos del tenant con filtros combinables."""
+    try:
+        d_desde = _fecha_filtro(desde, "desde")
+        d_hasta = _fecha_filtro(hasta, "hasta")
+    except ValueError as e:
+        return {"error": str(e)}
+    if d_desde and d_hasta and d_desde > d_hasta:
+        return {"error": "'desde' no puede ser posterior a 'hasta'."}
+    rango = {}
+    try:
+        if monto_min is not None:
+            rango["monto_min"] = float(monto_min)
+            if rango["monto_min"] < 0:
+                return {"error": "monto_min no puede ser negativo."}
+        if monto_max is not None:
+            rango["monto_max"] = float(monto_max)
+            if rango["monto_max"] < 0:
+                return {"error": "monto_max no puede ser negativo."}
+    except (TypeError, ValueError):
+        return {"error": "monto_min y monto_max deben ser números."}
+    if "monto_min" in rango and "monto_max" in rango and rango["monto_min"] > rango["monto_max"]:
+        return {"error": "monto_min no puede ser mayor que monto_max."}
+    return buscar_gastos(
+        tenant_id,
+        desde=d_desde,
+        hasta=d_hasta,
+        categoria=categoria,
+        texto=texto,
+        incluir_descartados=bool(incluir_descartados),
+        incluir_eliminados=bool(incluir_eliminados),
+        pagina=pagina,
+        limite=limite,
+        **rango,
+    )
+
+
+def ver_gasto(tenant_id: str, gasto_id: int, incluir_eliminados: bool = True) -> dict:
+    """Ficha de un gasto por id. Si fue eliminado (soft delete) lo muestra
+    marcado para que el agente pueda verificar el estado final."""
+    try:
+        gasto_id = int(gasto_id)
+    except (TypeError, ValueError):
+        return {"error": "El id del gasto debe ser un número."}
+    fila = get_gasto(tenant_id, gasto_id, incluir_eliminados=incluir_eliminados)
+    if fila is None:
+        return {"error": f"No existe un gasto con id {gasto_id}."}
+    return fila
 
 
 def proponer_gasto(
@@ -96,7 +176,7 @@ def proponer_gasto(
     }
 
 
-def confirmar_gasto(tenant_id: str, datos: dict) -> dict:
+def confirmar_gasto(tenant_id: str, datos: dict, clave_id: int | None = None) -> dict:
     """Registra el gasto con el motor del gestor y lo deja en el Historial."""
     if datos.get("tipo") != "registrar_gasto":
         tipo = datos.get("tipo") or "crear_producto"
@@ -109,7 +189,7 @@ def confirmar_gasto(tenant_id: str, datos: dict) -> dict:
 
     fecha = datos.get("fecha") or str(hoy_negocio(tenant_id))
     try:
-        insertar_gasto(
+        insertado = insertar_gasto(
             fecha=fecha,
             categoria=datos["categoria"],
             descripcion=datos["descripcion"],
@@ -119,6 +199,7 @@ def confirmar_gasto(tenant_id: str, datos: dict) -> dict:
         )
     except Exception as e:
         return {"error": f"No se pudo registrar el gasto: {e}"}
+    gasto_id = insertado.get("id")
 
     detalle = {"origen": "agente_ia", "categoria": datos["categoria"], "fecha": fecha}
     if datos.get("nota"):
@@ -130,19 +211,24 @@ def confirmar_gasto(tenant_id: str, datos: dict) -> dict:
                 f"El agente IA registró el gasto: '{datos['descripcion']}' "
                 f"(${datos['monto']}, {datos['categoria']})"
             ),
+            entidad_id=gasto_id,
             detalle=detalle,
+            clave_id=clave_id,
         )
     except Exception:
         pass
 
     return {
         "ok": True,
+        "id": gasto_id,
+        "gasto_id": gasto_id,
+        "estado": "pagado",
         "monto": float(datos["monto"]),
         "categoria": datos["categoria"],
         "descripcion": datos["descripcion"],
         "fecha_registrada": fecha,
         "siguiente_paso": (
-            "Gasto registrado en el gestor. Dile al dueño el monto y la "
-            "categoría; queda en su Historial como hecho por el agente IA."
+            "Gasto registrado. Dile al dueño el ID y el monto; queda en su "
+            "Historial como hecho por el agente IA."
         ),
     }

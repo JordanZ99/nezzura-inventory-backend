@@ -11,19 +11,25 @@
 #
 # ROLES (el dueño elige al crear la clave, con toggles en el gestor — 081;
 # muse/roles.py es la fuente única de verdad; el nivel se deriva del máximo):
-#   "publicador"  → catálogo para publicar en redes/Marketplace (4 tools).
-#   "analista"    → + análisis del negocio con datos REALES (6 tools).
+#   "publicador"  → catálogo para publicar en redes/Marketplace + ver_producto.
+#   "analista"    → + análisis del negocio con datos REALES y lectura P0
+#                   (gastos, ventas por ID, auditoría, ver_producto).
 #   "disenador"   → fotos: adjuntar/encajar/eliminar/reordenar y ver la config
-#                   del catálogo (8 tools).
-#   "inventario"  → + crear y editar productos (y la RECETA de los compuestos)
-#                   con patrón borrador→confirmar y BANDEJA DE IMPORTACIÓN
-#                   para listas grandes (18 tools).
-#   "cajero"      → registrar ventas y gastos por chat (proponer_venta →
-#                   confirmar_venta, proponer_gasto → confirmar_gasto; 5
-#                   tools). El dueño aprueba el desglose antes de que se
-#                   registre nada.
+#                   del catálogo.
+#   "inventario"  → crear y editar productos (y la RECETA de los compuestos)
+#                   con patrón borrador→confirmar, BANDEJA DE IMPORTACIÓN,
+#                   lectura de gastos/ventas, auditoría y deshacer.
+#   "cajero"      → ventas y gastos completos por chat (proponer/confirmar,
+#                   listar/ver/editar/anular/eliminar con motivo, deshacer y
+#                   auditoría). El dueño aprueba cada desglose.
 #   "compras"     → restock: entradas de inventario vía lotes con el costo
-#                   real (proponer_entrada → confirmar_entrada; 5 tools).
+#                   real, ver_entrada/anular_entrada, deshacer y auditoría.
+#
+# P0 agente-gerente (migración 089): confirmar_* guarda un RECIBO de 24 h
+# (reintentar el mismo borrador devuelve el mismo resultado, sin duplicar);
+# las correcciones/anulaciones consumen una cuota separada de las escrituras
+# nuevas; las anulaciones son destructivas y pasan por borrador con diff +
+# motivo + confirmar_anulacion.
 #
 # Modo del transporte:
 #   - stateless_http=True: cada POST es autosuficiente (sin sesiones en el
@@ -60,7 +66,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.streamable_http_manager import TransportSecuritySettings
 from mcp.types import Tool, ToolAnnotations
 
+from database import actividad as actividad_db
 from database import mcp_analisis
+from database import mcp_anulaciones
 from database import mcp_borradores
 from database import mcp_catalogo as cat
 from database import mcp_cobro
@@ -72,7 +80,7 @@ from database import mcp_imagenes
 from database import mcp_importaciones
 from database import mcp_recetas
 from database import mcp_ventas
-from database.mcp_claves import contar_escritura
+from database.mcp_claves import contar_correccion, contar_escritura
 from muse.auth import (
     AutenticacionAPIKey,
     clave_de_request,
@@ -204,6 +212,54 @@ def _requiere_permiso(tool: str) -> dict | None:
             )
         }
     return None
+
+
+def _reclamar_confirmacion(borrador_id: str, reproponer: str):
+    """Reclama el borrador de forma atómica. Si ya se confirmó antes, devuelve
+    el recibo guardado (mismo resultado, sin duplicar)."""
+    tenant = tenant_de_request()
+    clave = clave_de_request()
+    token = (borrador_id or "").strip()
+    try:
+        reclamo = mcp_borradores.reclamar_borrador(tenant, clave, token)
+    except Exception as e:
+        return None, {"error": f"No se pudo recuperar el borrador: {e}"}
+    estado = reclamo.get("estado")
+    if estado == "recibo":
+        resultado = dict(reclamo.get("resultado") or {})
+        resultado["recibo"] = True
+        return None, resultado
+    if estado == "en_curso":
+        return None, {
+            "error": "Este borrador se está confirmando ahora mismo: reintenta en unos segundos.",
+            "codigo": "CONFIRMACION_EN_CURSO",
+        }
+    if estado == "expirado":
+        return None, {
+            "error": f"El borrador expiró (15 min). Vuelve a proponer con {reproponer}."
+        }
+    if estado != "nuevo":
+        return None, {
+            "error": (
+                "El borrador no existe, ya expiró o pertenece a otra clave/negocio. "
+                f"Vuelve a proponer con {reproponer}."
+            )
+        }
+    return (tenant, clave, token, reclamo.get("datos") or {}), None
+
+
+def _finalizar_confirmacion(tenant: str, clave: int, token: str, resultado: dict) -> dict:
+    """Guarda el recibo si la acción se aplicó (o quedó parcial); si fue un
+    error sin efecto, libera el borrador para permitir corregir y reintentar."""
+    if isinstance(resultado, dict) and resultado.get("error") and not resultado.get("ok"):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+    else:
+        mcp_borradores.guardar_recibo(tenant, clave, token, resultado)
+    return resultado
+
+
+def _sin_cuota(mensaje: str, codigo: str) -> dict:
+    return {"error": mensaje, "codigo": codigo}
 
 
 @_tool(SOLO_LECTURA)
@@ -366,20 +422,29 @@ def datos_para_publicar(producto_id: int) -> dict:
 # 'ver costos' de la clave (068).
 
 @_tool(SOLO_LECTURA)
-def ventas_recientes(periodo: str = "30dias", pagina: int = 1, limite: int = 20) -> dict:
-    """Lista las VENTAS una por una, la más nueva primero, en la ventana pedida
-    ('mes', '30dias' default, '90dias' o 'todo'). Cada venta: fecha, producto,
-    cantidad, precio unitario y total. Paginado (máx. 50): itera con 'pagina'.
-    Úsalo para "qué se vendió ayer" o revisar registros. Requiere rol Analista
-    y Con permiso 'ver costos' añade costo_unitario y ganancia
-    (internos)."""
+def ventas_recientes(
+    periodo: str = "30dias", pagina: int = 1, limite: int = 20,
+    texto: str = "", desde: str = "", hasta: str = "",
+    monto_min: float | None = None, monto_max: float | None = None,
+    incluir_anuladas: bool = False,
+) -> dict:
+    """Lista y BUSCA las VENTAS una por una, la más nueva primero, en la
+    ventana pedida ('mes', '30dias' default, '90dias' o 'todo'). Cada venta:
+    id, ticket, fecha, producto, cantidad, precio unitario y total. Filtros
+    opcionales: texto (producto, descripción, categoría o ticket), desde/hasta
+    ('YYYY-MM-DD', día del negocio inclusivo) y monto_min/monto_max sobre el
+    total. Con incluir_anuladas=true también devuelve los renglones anulados
+    con su estado. Paginado (máx. 50). Requiere rol Analista; con permiso 'ver
+    costos' añade costo_unitario y ganancia (internos)."""
     permiso = _requiere_permiso("ventas_recientes")
     if permiso:
         return permiso
     tenant = tenant_de_request()
     try:
         return mcp_ventas.ventas_recientes(
-            tenant, periodo, pagina, limite, con_costos=ver_costos_de_request()
+            tenant, periodo, pagina, limite, con_costos=ver_costos_de_request(),
+            texto=texto, desde=desde, hasta=hasta, monto_min=monto_min,
+            monto_max=monto_max, incluir_anuladas=bool(incluir_anuladas),
         )
     except ValueError as e:
         return {"error": str(e)}
@@ -530,37 +595,28 @@ def proponer_producto(
 @_tool(CONFIRMACION)
 def confirmar_producto(borrador_id: str) -> dict:
     """SEGUNDO y último paso para crear un producto (rol Inventario): crea
-    desde el borrador ya revisado. Usa SIEMPRE el borrador_id de
-    proponer_producto; no reenvíes datos. El borrador se consume: una sola
-    confirmación y expira a los 15 minutos. Queda en el Historial como creado
-    por el agente IA."""
+    desde el borrador ya revisado y devuelve id + estado final. Usa SIEMPRE el
+    borrador_id de proponer_producto; no reenvíes datos. Reintentar con el
+    mismo borrador_id devuelve el MISMO resultado (recibo 24 h). El borrador
+    expira a los 15 minutos. Queda en el Historial como creado por el agente IA."""
     permiso = _requiere_permiso("confirmar_producto")
     if permiso:
         return permiso
-    tenant = tenant_de_request()
+    ctx, error = _reclamar_confirmacion(borrador_id, "proponer_producto")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_escritura(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de escrituras alcanzado para esta clave. "
+            "El dueño puede ajustarlo o revocarla.", "CUOTA_ESCRITURAS")
     try:
-        datos = mcp_borradores.consumir_borrador(
-            tenant, clave_de_request(), (borrador_id or "").strip()
-        )
+        resultado = mcp_escritura.confirmar(tenant, datos, clave_id=clave)
     except Exception as e:
-        return {"error": f"No se pudo recuperar el borrador: {e}"}
-    if datos is None:
-        return {
-            "error": (
-                "El borrador no existe, ya se confirmó antes o expiró (15 min). "
-                "Vuelve a proponer el producto con proponer_producto."
-            )
-        }
-    # Cuota de escrituras: contada desde el día 1 (valor inicial generoso;
-    # bajarlo luego es cambiar LIMITE_ESCRITURAS_DIARIO en database/mcp_claves).
-    if not contar_escritura(clave_de_request()):
-        return {
-            "error": (
-                "Límite diario de escrituras alcanzado para esta clave. "
-                "El dueño puede ajustarlo o revocarla."
-            )
-        }
-    return mcp_escritura.confirmar(tenant, datos)
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo crear el producto: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
 
 
 # ── Rol Cajero: registrar ventas por chat (borrador → confirmar) ──────────────
@@ -586,7 +642,9 @@ def proponer_venta(
     items: por renglón, producto_id + cantidad (>0) o 'producto' (nombre
     EXACTO). Opcional: precio_real (si falta, el de la BD; nunca lo calcules);
     variacion es OBLIGATORIA si tiene_variaciones=true. Venta libre:
-    venta_libre=true + descripcion + precio_real (>0) + motivo.
+    venta_libre=true + descripcion + precio_real (>0) + motivo; opcional
+    costo_unitario (lo que te costó: queda en el renglón y calcula la ganancia
+    real; con permiso ver_costos se muestra en el desglose).
 
     pago: {metodo: efectivo (monto_recibido), tarjeta_debito|tarjeta_credito|
     mixto (pagos: [{metodo, monto}])}; vacío = sin método. fecha 'YYYY-MM-DD'
@@ -606,7 +664,8 @@ def proponer_venta(
     tenant = tenant_de_request()
     try:
         return mcp_cobro.proponer_venta(
-            tenant, clave_de_request(), items or [], pago, fecha, nota
+            tenant, clave_de_request(), items or [], pago, fecha, nota,
+            con_costos=ver_costos_de_request(),
         )
     except Exception as e:
         print(f"[MCP] proponer_venta fallo: {type(e).__name__}: {e}")
@@ -617,37 +676,31 @@ def proponer_venta(
 def confirmar_venta(borrador_id: str) -> dict:
     """SEGUNDO y último paso para registrar una venta (rol Cajero): cobra desde
     el borrador aprobado — descuenta stock (PEPS), genera ticket y pago, igual
-    que el POS. Usa SIEMPRE el borrador_id de proponer_venta; no reenvíes
-    items. Llámalo SOLO cuando el dueño aprobó el desglose: cada confirmación
-    registra una venta real. El borrador se consume una vez y expira a los 15
-    minutos. Queda en el Historial con la fecha del ticket."""
+    que el POS — y devuelve orden_id, n_ticket y estado final. Usa SIEMPRE el
+    borrador_id de proponer_venta; no reenvíes items. Reintentar con el mismo
+    borrador_id devuelve la MISMA venta (recibo 24 h). Llámalo SOLO cuando el
+    dueño aprobó el desglose: cada confirmación nueva registra una venta real.
+    El borrador expira a los 15 minutos. Queda en el Historial con la fecha del
+    ticket."""
     permiso = _requiere_permiso("confirmar_venta")
     if permiso:
         return permiso
-    tenant = tenant_de_request()
+    ctx, error = _reclamar_confirmacion(borrador_id, "proponer_venta")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_escritura(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de escrituras alcanzado para esta clave. "
+            "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA.",
+            "CUOTA_ESCRITURAS")
     try:
-        datos = mcp_borradores.consumir_borrador(
-            tenant, clave_de_request(), (borrador_id or "").strip()
-        )
+        resultado = mcp_cobro.confirmar_venta(tenant, datos, clave_id=clave)
     except Exception as e:
-        return {"error": f"No se pudo recuperar el borrador: {e}"}
-    if datos is None:
-        return {
-            "error": (
-                "El borrador no existe, ya se confirmó antes o expiró (15 min). "
-                "Vuelve a proponer la venta con proponer_venta."
-            )
-        }
-    # Cuota de escrituras ANTES de ejecutar (patrón de confirmar_producto):
-    # cada venta registrada gasta una escritura de la clave.
-    if not contar_escritura(clave_de_request()):
-        return {
-            "error": (
-                "Límite diario de escrituras alcanzado para esta clave. "
-                "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA."
-            )
-        }
-    return mcp_cobro.confirmar_venta(tenant, datos)
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo registrar la venta: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
 
 
 # ── Rol Cajero: registrar GASTOS por chat (borrador → confirmar) ─────────────
@@ -685,35 +738,30 @@ def proponer_gasto(
 @_tool(CONFIRMACION)
 def confirmar_gasto(borrador_id: str) -> dict:
     """SEGUNDO y último paso para registrar un gasto (rol Cajero): lo registra
-    en el gestor desde el borrador aprobado y queda como 'pagado'. Usa SIEMPRE
-    el borrador_id de proponer_gasto; no reenvíes datos. Llámalo SOLO cuando el
-    dueño aprobó el desglose. El borrador se consume una vez y expira a los 15
-    minutos. Queda en el Historial como registrado por el agente IA."""
+    desde el borrador aprobado, lo deja como 'pagado' y devuelve gasto_id +
+    estado final. Usa SIEMPRE el borrador_id de proponer_gasto; no reenvíes
+    datos. Reintentar con el mismo borrador_id devuelve el MISMO gasto (recibo
+    24 h). Llámalo SOLO cuando el dueño aprobó el desglose. El borrador expira
+    a los 15 minutos. Queda en el Historial como registrado por el agente IA."""
     permiso = _requiere_permiso("confirmar_gasto")
     if permiso:
         return permiso
-    tenant = tenant_de_request()
+    ctx, error = _reclamar_confirmacion(borrador_id, "proponer_gasto")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_escritura(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de escrituras alcanzado para esta clave. "
+            "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA.",
+            "CUOTA_ESCRITURAS")
     try:
-        datos = mcp_borradores.consumir_borrador(
-            tenant, clave_de_request(), (borrador_id or "").strip()
-        )
+        resultado = mcp_gastos.confirmar_gasto(tenant, datos, clave_id=clave)
     except Exception as e:
-        return {"error": f"No se pudo recuperar el borrador: {e}"}
-    if datos is None:
-        return {
-            "error": (
-                "El borrador no existe, ya se confirmó antes o expiró (15 min). "
-                "Vuelve a proponer el gasto con proponer_gasto."
-            )
-        }
-    if not contar_escritura(clave_de_request()):
-        return {
-            "error": (
-                "Límite diario de escrituras alcanzado para esta clave. "
-                "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA."
-            )
-        }
-    return mcp_gastos.confirmar_gasto(tenant, datos)
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo registrar el gasto: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
 
 
 # ── Rol Compras: ENTRADAS de inventario (restock) por chat ───────────────────
@@ -765,35 +813,30 @@ def proponer_entrada(
 def confirmar_entrada(borrador_id: str) -> dict:
     """SEGUNDO y último paso para restockear (rol Compras): aplica la entrada con
     el mismo motor del gestor — suma al lote existente o crea uno nuevo con el
-    costo aprobado — y queda en el Historial como hecha por el agente IA. Usa
-    SIEMPRE el borrador_id de proponer_entrada; no reenvíes datos. Llámalo SOLO
-    cuando el dueño aprobó el desglose: cada confirmación mueve su inventario
-    valorado. El borrador se consume una vez y expira a los 15 minutos."""
+    costo aprobado — y devuelve entrada_id, id_lote y estado final. Usa SIEMPRE
+    el borrador_id de proponer_entrada; no reenvíes datos. Reintentar con el
+    mismo borrador_id devuelve la MISMA entrada (recibo 24 h). Llámalo SOLO
+    cuando el dueño aprobó el desglose: cada confirmación nueva mueve su
+    inventario valorado. El borrador expira a los 15 minutos."""
     permiso = _requiere_permiso("confirmar_entrada")
     if permiso:
         return permiso
-    tenant = tenant_de_request()
+    ctx, error = _reclamar_confirmacion(borrador_id, "proponer_entrada")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_escritura(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de escrituras alcanzado para esta clave. "
+            "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA.",
+            "CUOTA_ESCRITURAS")
     try:
-        datos = mcp_borradores.consumir_borrador(
-            tenant, clave_de_request(), (borrador_id or "").strip()
-        )
+        resultado = mcp_compras.confirmar_entrada(tenant, datos, clave_id=clave)
     except Exception as e:
-        return {"error": f"No se pudo recuperar el borrador: {e}"}
-    if datos is None:
-        return {
-            "error": (
-                "El borrador no existe, ya se confirmó antes o expiró (15 min). "
-                "Vuelve a proponer la entrada con proponer_entrada."
-            )
-        }
-    if not contar_escritura(clave_de_request()):
-        return {
-            "error": (
-                "Límite diario de escrituras alcanzado para esta clave. "
-                "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA."
-            )
-        }
-    return mcp_compras.confirmar_entrada(tenant, datos)
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo aplicar la entrada: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
 
 
 # ── Rol Inventario: BANDEJA DE IMPORTACIÓN de listas grandes ──────────────────
@@ -942,8 +985,12 @@ def proponer_edicion(
       nuevo_nombre) y crea con 'variaciones_nuevas': [{nombre, precio,
       stock_inicial, costo}] (crea su lote). Borrar una variación todavía no
       está disponible por chat: destruye sus lotes de stock.
-    - tipo 'venta' (id): fecha ('2026-11-12 15:30'), cantidad (>0) y precio_real;
-      totales y stock se recalculan.
+    - tipo 'venta' (id): fecha ('2026-11-12 15:30'), cantidad (>0), precio_real,
+      costo_unitario (solo con permiso ver_costos; en compuesto se calcula de la
+      receta) y producto_id/'producto' + 'variacion' para corregir el producto
+      del renglón: el producto nuevo se resuelve contra la BD, el diff muestra
+      el stock afectado y al confirmar se restaura el stock/consumo viejo y se
+      descuenta el nuevo bajo la misma orden, fecha, pago y ticket.
     - tipo 'gasto' (id): monto, categoria, descripcion.
     Devuelve el borrador_id para confirmar_edicion; un campo inválido da
     error."""
@@ -963,34 +1010,30 @@ def proponer_edicion(
 @_tool(CONFIRMACION)
 def confirmar_edicion(borrador_id: str) -> dict:
     """SEGUNDO y último paso para EDITAR (rol Inventario): aplica los cambios
-    que el dueño ya revisó. Usa SIEMPRE el borrador_id de proponer_edicion; no
-    reenvíes cambios. El borrador se consume una vez y expira a los 15 minutos.
-    Queda en el Historial como edición del agente IA."""
+    que el dueño ya revisó y devuelve id + estado final. Usa SIEMPRE el
+    borrador_id de proponer_edicion; no reenvíes cambios. Reintentar con el
+    mismo borrador_id devuelve el MISMO resultado (recibo 24 h). El borrador
+    expira a los 15 minutos. Consume cuota de CORRECCIONES (bucket separado de
+    las escrituras nuevas). Queda en el Historial como edición del agente IA."""
     permiso = _requiere_permiso("confirmar_edicion")
     if permiso:
         return permiso
-    tenant = tenant_de_request()
+    ctx, error = _reclamar_confirmacion(borrador_id, "proponer_edicion")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_correccion(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de correcciones alcanzado para esta clave. "
+            "El dueño puede ajustar los límites en Ajustes → Negocio → Conectar mi IA.",
+            "CUOTA_CORRECCIONES")
     try:
-        datos = mcp_borradores.consumir_borrador(
-            tenant, clave_de_request(), (borrador_id or "").strip()
-        )
+        resultado = mcp_escritura.confirmar_edicion(tenant, datos, clave_id=clave)
     except Exception as e:
-        return {"error": f"No se pudo recuperar el borrador: {e}"}
-    if datos is None:
-        return {
-            "error": (
-                "El borrador no existe, ya se confirmó antes o expiró (15 min). "
-                "Vuelve a proponer los cambios con proponer_edicion."
-            )
-        }
-    if not contar_escritura(clave_de_request()):
-        return {
-            "error": (
-                "Límite diario de escrituras alcanzado para esta clave. "
-                "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA."
-            )
-        }
-    return mcp_escritura.confirmar_edicion(tenant, datos)
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo aplicar la edición: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
 
 
 # ── Rol Inventario: RECETA de un compuesto (borrador → confirmar) ────────────
@@ -1031,35 +1074,322 @@ def proponer_receta(producto: str | int, cambios: list[dict]) -> dict:
 @_tool(CONFIRMACION)
 def confirmar_receta(borrador_id: str) -> dict:
     """SEGUNDO y último paso para cambiar los ingredientes de un compuesto (rol
-    Inventario): aplica los cambios aprobados. Usa SIEMPRE el borrador_id de
-    proponer_receta; no reenvíes los cambios. El borrador se consume una vez y
-    expira a los 15 minutos; el cambio queda en el Historial como hecho por el
-    agente IA. La próxima venta descuenta los materiales nuevos."""
+    Inventario): aplica los cambios aprobados y devuelve id + estado final. Usa
+    SIEMPRE el borrador_id de proponer_receta; no reenvíes los cambios.
+    Reintentar con el mismo borrador_id devuelve el MISMO resultado (recibo
+    24 h). El borrador expira a los 15 minutos; el cambio queda en el Historial
+    como hecho por el agente IA. La próxima venta descuenta los materiales
+    nuevos."""
     permiso = _requiere_permiso("confirmar_receta")
+    if permiso:
+        return permiso
+    ctx, error = _reclamar_confirmacion(borrador_id, "proponer_receta")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_escritura(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de escrituras alcanzado para esta clave. "
+            "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA.",
+            "CUOTA_ESCRITURAS")
+    try:
+        resultado = mcp_recetas.confirmar_receta(tenant, datos, clave_id=clave)
+    except Exception as e:
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo aplicar el cambio de receta: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
+
+
+# ── P0 agente-gerente: lectura ligera, gastos completos, anulaciones y auditoría ─
+
+@_tool(SOLO_LECTURA)
+def ver_producto(producto_id: int, incluir_fotos: bool = False) -> dict:
+    """Ficha LIGERA de un producto por ID (stock o compuesto), sin pagar el peso
+    de datos_para_publicar. Devuelve descripción, tipo, estado, precio, tamaño,
+    códigos, ubicación, categorías, variaciones, lotes activos, stock,
+    disponibilidad del compuesto, costo promedio (solo con permiso 'ver
+    costos') y fotos_count. Con incluir_fotos=true añade principal y galería
+    con URLs. Úsala para leer de vuelta la ficha exacta después de escribir o
+    para revisar códigos/ubicación/lotes."""
+    permiso = _requiere_permiso("ver_producto")
     if permiso:
         return permiso
     tenant = tenant_de_request()
     try:
-        datos = mcp_borradores.consumir_borrador(
-            tenant, clave_de_request(), (borrador_id or "").strip()
+        ficha = cat.ver_producto(
+            tenant, producto_id, con_costos=ver_costos_de_request(),
+            incluir_fotos=bool(incluir_fotos),
         )
     except Exception as e:
-        return {"error": f"No se pudo recuperar el borrador: {e}"}
-    if datos is None:
-        return {
-            "error": (
-                "El borrador no existe, ya se confirmó antes o expiró (15 min). "
-                "Vuelve a proponer los cambios con proponer_receta."
-            )
-        }
-    if not contar_escritura(clave_de_request()):
-        return {
-            "error": (
-                "Límite diario de escrituras alcanzado para esta clave. "
-                "El dueño puede ajustarla en Ajustes → Negocio → Conectar mi IA."
-            )
-        }
-    return mcp_recetas.confirmar_receta(tenant, datos)
+        return {"error": f"No se pudo leer el producto: {e}"}
+    if ficha is None:
+        return {"error": f"No existe un producto de stock o compuesto con id {producto_id}."}
+    return ficha
+
+
+@_tool(SOLO_LECTURA)
+def listar_gastos(
+    desde: str = "", hasta: str = "", categoria: str = "", texto: str = "",
+    monto_min: float | None = None, monto_max: float | None = None,
+    incluir_descartados: bool = False, incluir_eliminados: bool = False,
+    pagina: int = 1, limite: int = 20,
+) -> dict:
+    """Lista y BUSCA gastos del negocio (rol Cajero o Analista): fecha
+    ('YYYY-MM-DD', día contable inclusive), categoría, texto en descripción o
+    categoría, rango de monto y paginación. Por defecto excluye descartados
+    (anulados) y eliminados; usa incluir_descartados/incluir_eliminados para
+    verlos. Devuelve id, fecha, categoría, descripción, monto y estado de cada
+    gasto: usa el id con ver_gasto, proponer_edicion (tipo 'gasto') o
+    anular_gasto/eliminar_gasto."""
+    permiso = _requiere_permiso("listar_gastos")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_gastos.listar_gastos(
+            tenant, desde, hasta, categoria, texto, monto_min, monto_max,
+            incluir_descartados, incluir_eliminados, pagina, limite,
+        )
+    except Exception as e:
+        return {"error": f"No se pudieron listar los gastos: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def ver_gasto(gasto_id: int) -> dict:
+    """Ficha de UN gasto por ID (rol Cajero o Analista): monto, categoría,
+    descripción, fecha, estado y si fue eliminado. Úsala para leer de vuelta
+    después de crear, editar, anular o eliminar."""
+    permiso = _requiere_permiso("ver_gasto")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_gastos.ver_gasto(tenant, gasto_id)
+    except Exception as e:
+        return {"error": f"No se pudo leer el gasto: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def ver_venta(venta_id: int) -> dict:
+    """Ficha de UN renglón de venta por ID (rol Cajero o Analista), incluidas
+    las anuladas para verificar el estado final. Devuelve producto, cantidad,
+    precio, total, estado, ticket/orden y consumo; costo_unitario y ganancia
+    solo con permiso 'ver costos'. Úsala para leer de vuelta tras editar o
+    anular."""
+    permiso = _requiere_permiso("ver_venta")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_ventas.ver_venta(
+            tenant, venta_id, con_costos=ver_costos_de_request()
+        )
+    except Exception as e:
+        return {"error": f"No se pudo leer la venta: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def ver_entrada(entrada_id: str) -> dict:
+    """Ficha de UNA entrada de inventario (restock) hecha por el conector, por
+    su entrada_id (rol Compras): producto, cantidad, lote, stock actual del
+    lote, estado ('activa'/'anulada') y motivo de anulación. Costo solo con
+    permiso 'ver costos'. Úsala para verificar antes/después de anular."""
+    permiso = _requiere_permiso("ver_entrada")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_compras.ver_entrada(
+            tenant, entrada_id, con_costos=ver_costos_de_request()
+        )
+    except Exception as e:
+        return {"error": f"No se pudo leer la entrada: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def anular_gasto(gasto_id: int, motivo: str) -> dict:
+    """PRIMER paso para ANULAR un gasto (rol Cajero): NO lo anula todavía;
+    guarda un borrador con el diff y el motivo (obligatorio) y devuelve
+    borrador_id. Anular = estado 'descartado' (reversible en el gestor). Muestra
+    el resumen al dueño y, solo si aprueba, llama confirmar_anulacion."""
+    permiso = _requiere_permiso("anular_gasto")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_anulaciones.proponer_anular_gasto(
+            tenant, clave_de_request(), gasto_id, motivo
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la anulación del gasto: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def eliminar_gasto(gasto_id: int, motivo: str = "") -> dict:
+    """PRIMER paso para ELIMINAR (soft delete) un gasto (rol Cajero): NO lo
+    elimina todavía; guarda un borrador con el diff, el motivo (obligatorio) y
+    devuelve borrador_id. A diferencia de anular_gasto (estado 'descartado'),
+    el soft delete lo saca de listados y cálculos conservando la fila y el
+    motivo para auditoría. Llama confirmar_anulacion solo si el dueño aprueba."""
+    permiso = _requiere_permiso("eliminar_gasto")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_anulaciones.proponer_eliminar_gasto(
+            tenant, clave_de_request(), gasto_id, motivo
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la eliminación del gasto: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def anular_venta(
+    venta_id: int | None = None, orden_id: str | None = None, motivo: str = "",
+) -> dict:
+    """PRIMER paso para ANULAR una venta (rol Cajero): NO anula todavía.
+    Declara el alcance: envía venta_id para UN renglón o orden_id para el
+    TICKET completo (no ambos) y 'motivo' obligatorio. Devuelve borrador_id,
+    diff (producto, cantidad, total, stock a devolver) y resumen. Al confirmar
+    con confirmar_anulacion se restaura el stock/consumo exacto (PEPS) y se
+    recalcula el ticket y sus pagos. Si es el último renglón, el ticket queda
+    Anulado."""
+    permiso = _requiere_permiso("anular_venta")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_anulaciones.proponer_anular_venta(
+            tenant, clave_de_request(), venta_id=venta_id, orden_id=orden_id,
+            motivo=motivo,
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la anulación de la venta: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def anular_entrada(entrada_id: str, motivo: str) -> dict:
+    """PRIMER paso para ANULAR una entrada de inventario (rol Compras): NO la
+    anula todavía; valida que el lote todavía conserve las unidades de la
+    entrada y guarda un borrador con diff y motivo obligatorio. Si el stock ya
+    se movió devuelve error estructurado (STOCK_INSUFICIENTE) y no revierte a
+    medias. Aplica con confirmar_anulacion."""
+    permiso = _requiere_permiso("anular_entrada")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_anulaciones.proponer_anular_entrada(
+            tenant, clave_de_request(), entrada_id, motivo
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer la anulación de la entrada: {e}"}
+
+
+@_tool(SOLO_LECTURA)
+def deshacer_ultima_accion(motivo: str = "") -> dict:
+    """PRIMER paso para DESHACER la última acción exitosa de ESTA clave (últimas
+    24 h): NO deshace todavía; guarda un borrador con el diff y devuelve
+    borrador_id. Cubre venta registrada, gasto registrado, entrada de
+    inventario y ediciones recientes de venta/gasto. Si la acción no es
+    reversible o sus dependencias ya cambiaron devuelve error estructurado
+    (codigo NO_REVERSIBLE / DEPENDENCIA_CAMBIADA) sin tocar nada. Aplica con
+    confirmar_anulacion."""
+    permiso = _requiere_permiso("deshacer_ultima_accion")
+    if permiso:
+        return permiso
+    tenant = tenant_de_request()
+    try:
+        return mcp_anulaciones.proponer_deshacer_ultima_accion(
+            tenant, clave_de_request(), motivo
+        )
+    except Exception as e:
+        return {"error": f"No se pudo proponer deshacer: {e}"}
+
+
+@_tool(CONFIRMACION)
+def confirmar_anulacion(borrador_id: str) -> dict:
+    """SEGUNDO y último paso para ANULAR/ELIMINAR/DESHACER (roles Cajero,
+    Compras o Inventario según el borrador): aplica SOLO lo guardado en el
+    borrador de anular_gasto, eliminar_gasto, anular_venta, anular_entrada o
+    deshacer_ultima_accion, y devuelve id + estado final. Reintentar con el
+    mismo borrador_id devuelve el MISMO resultado (recibo 24 h). Consume cuota
+    de CORRECCIONES (bucket separado). Queda en la auditoría con tu clave, el
+    motivo y el antes/después."""
+    permiso = _requiere_permiso("confirmar_anulacion")
+    if permiso:
+        return permiso
+    ctx, error = _reclamar_confirmacion(borrador_id, "la herramienta de anulación correspondiente")
+    if error:
+        return error
+    tenant, clave, token, datos = ctx
+    if not contar_correccion(clave):
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return _sin_cuota(
+            "Límite diario de correcciones alcanzado para esta clave. "
+            "El dueño puede ajustar los límites en Ajustes → Negocio → Conectar mi IA.",
+            "CUOTA_CORRECCIONES")
+    try:
+        resultado = mcp_anulaciones.confirmar_anulacion(tenant, clave, datos)
+    except Exception as e:
+        mcp_borradores.liberar_borrador(tenant, clave, token)
+        return {"error": f"No se pudo aplicar la anulación: {e}"}
+    return _finalizar_confirmacion(tenant, clave, token, resultado)
+
+
+@_tool(SOLO_LECTURA)
+def descartar_borrador(borrador_id: str) -> dict:
+    """Descarta un BORRADOR pendiente (propuesta que no se confirmará) sin
+    tocar ningún dato ni consumir cuota. Úsala si el dueño cancela o si vas a
+    volver a proponer. Un borrador ya confirmado no se descarta (su recibo vive
+    24 h para reintentos)."""
+    permiso = _requiere_permiso("descartar_borrador")
+    if permiso:
+        return permiso
+    token = (borrador_id or "").strip()
+    try:
+        ok = mcp_borradores.descartar_borrador(
+            tenant_de_request(), clave_de_request(), token
+        )
+    except Exception as e:
+        return {"error": f"No se pudo descartar el borrador: {e}"}
+    if not ok:
+        return {"error": "El borrador no existe, ya se confirmó o expiró."}
+    return {"ok": True, "descartado": True}
+
+
+@_tool(SOLO_LECTURA)
+def listar_auditoria(
+    limite: int = 20, pagina: int = 1, dominio: str = "", accion: str = "",
+    texto: str = "", desde: str = "", hasta: str = "",
+    clave_id: int | None = None, solo_agente: bool = False,
+) -> dict:
+    """Consulta la AUDITORÍA del negocio (rol Analista o de escritura): quién
+    (clave de agente o usuario), cuándo, qué entidad, el resumen, el detalle
+    antes/después y el motivo declarado. Filtros: dominio ('producto',
+    'venta', 'gasto', 'cliente', 'cobro'), accion ('crear', 'editar',
+    'anular', 'eliminar', 'deshacer'...), texto en el resumen, fechas
+    'YYYY-MM-DD' del día del negocio, clave_id y solo_agente=true. Paginada."""
+    permiso = _requiere_permiso("listar_auditoria")
+    if permiso:
+        return permiso
+    for campo, valor in (("desde", desde), ("hasta", hasta)):
+        if str(valor or "").strip():
+            try:
+                from datetime import date as _date
+                _date.fromisoformat(str(valor).strip())
+            except ValueError:
+                return {"error": f"'{campo}' debe ser una fecha YYYY-MM-DD válida.", "campo": campo}
+    tenant = tenant_de_request()
+    try:
+        return actividad_db.listar_auditoria(
+            tenant, limite=limite, pagina=pagina, dominio=dominio,
+            accion=accion, texto=texto, desde=desde, hasta=hasta,
+            clave_id=clave_id, solo_agente=bool(solo_agente),
+        )
+    except Exception as e:
+        return {"error": f"No se pudo leer la auditoría: {e}"}
 
 
 # ── Nivel 3: IMÁGENES (efecto directo, con cuota de escrituras) ───────────────

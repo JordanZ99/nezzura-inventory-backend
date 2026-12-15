@@ -310,6 +310,150 @@ def buscar_productos(
     return resultado
 
 
+def ver_producto(
+    tenant_id: str, producto_id: int, con_costos: bool = False,
+    incluir_fotos: bool = False,
+) -> dict | None:
+    """
+    Ficha LIGERA de un producto por ID (stock o compuesto), sin fotos por
+    defecto: descripción, tamaño, códigos, ubicación, lotes, variaciones,
+    costo promedio solo con permiso ver_costos y fotos_count. Con
+    incluir_fotos=true devuelve además principal + galería con URLs.
+    """
+    try:
+        producto_id = int(producto_id)
+    except (TypeError, ValueError):
+        return None
+    campo_costo = f"{_COSTO_PROMEDIO} AS costo_unitario," if con_costos else ""
+    filas = query(
+        f"""
+        SELECT p.id, p.producto AS nombre, COALESCE(p.descripcion, '') AS descripcion,
+               COALESCE(p.estado, 'Activo') AS estado,
+               COALESCE(p.tipo_producto, 'stock') AS tipo_producto,
+               p.codigo_interno, p.codigo_barras, p.ubicacion,
+               COALESCE(p.sufijo_precio, '') AS sufijo_precio,
+               COALESCE(p.fraccionable, false) AS fraccionable,
+               p.tamano_cm, p.visible_en_catalogo, p.imagen,
+               {_PRECIO_VENTA_LECTURA} AS precio_venta,
+               {campo_costo}
+               COALESCE(SUM(l.Stock_Lote), 0) AS stock_disponible,
+               {_CATEGORIAS}
+        FROM productos p
+        {_JOIN_LOTES}
+        WHERE p.id = %s AND p.tenant_id = %s
+          AND COALESCE(p.tipo_producto, 'stock') IN ('stock', 'compuesto')
+        GROUP BY p.id
+        """,
+        (producto_id, tenant_id),
+    )
+    if not filas:
+        return None
+    f = filas[0]
+    tipo = f.get("tipo_producto") or "stock"
+    item = {
+        "id": f["id"],
+        "nombre": f["nombre"],
+        "tipo": tipo,
+        "estado": f.get("estado") or "Activo",
+        "descripcion": f.get("descripcion") or "",
+        "precio_venta": _num(f.get("precio_venta")),
+        "sufijo_precio": f.get("sufijo_precio") or "",
+        "categoria": f.get("categoria") or ["General"],
+        "tamano_cm": (
+            float(f["tamano_cm"]) if f.get("tamano_cm") is not None else None
+        ),
+        "codigo_interno": f.get("codigo_interno"),
+        "codigo_barras": f.get("codigo_barras"),
+        "ubicacion": f.get("ubicacion"),
+        "visible_en_catalogo": f.get("visible_en_catalogo"),
+        "fraccionable": bool(f.get("fraccionable")),
+        "stock_disponible": None if tipo == "compuesto" else _stock(f.get("stock_disponible")),
+    }
+    if con_costos:
+        item["costo_unitario"] = _num(f.get("costo_unitario"))
+    if tipo == "compuesto":
+        item["disponibilidad_estimada"] = None
+        _con_disponibilidad([item], tenant_id)
+
+    variaciones = query(
+        """
+        SELECT v.id, v.nombre, v.precio, v.tamano_cm,
+               COALESCE((SELECT SUM(l2.Stock_Lote) FROM lotes l2
+                         WHERE l2.variacion_id = v.id AND l2.Estado = 'Activo'
+                           AND l2.tenant_id = v.tenant_id), 0) AS stock
+        FROM producto_variaciones v
+        WHERE v.producto_id = %s AND v.tenant_id = %s
+        ORDER BY v.nombre ASC
+        """,
+        (producto_id, tenant_id),
+    )
+    item["variaciones"] = [
+        {
+            "id": v["id"],
+            "nombre": v["nombre"],
+            "precio": _num(v["precio"]),
+            "tamano_cm": (
+                float(v["tamano_cm"]) if v.get("tamano_cm") is not None else None
+            ),
+            "stock": _stock(v.get("stock")),
+        }
+        for v in variaciones
+    ]
+
+    if tipo != "compuesto":
+        cols_costo = "l.Costo AS costo," if con_costos else ""
+        lotes = query(
+            f"""
+            SELECT l.ID_Lote AS id_lote, l.Stock_Lote AS stock,
+                   l.Precio_Venta AS precio_venta, l.Fecha_Entrada AS fecha_entrada,
+                   COALESCE(l.etiqueta, '') AS etiqueta, v.nombre AS variacion,
+                   {cols_costo}
+                   l.estado
+            FROM lotes l
+            LEFT JOIN producto_variaciones v ON v.id = l.variacion_id
+            WHERE l.producto_id = %s AND l.tenant_id = %s
+              AND l.Estado = 'Activo'
+            ORDER BY l.Fecha_Entrada ASC NULLS LAST, l.id ASC
+            """,
+            (producto_id, tenant_id),
+        )
+        item["lotes"] = []
+        for l in lotes:
+            lote = {
+                "id_lote": l.get("id_lote"),
+                "variacion": l.get("variacion"),
+                "stock": _stock(l.get("stock")),
+                "precio_venta": _num(l.get("precio_venta")),
+                "fecha_entrada": l.get("fecha_entrada"),
+                "etiqueta": l.get("etiqueta") or None,
+            }
+            if con_costos:
+                lote["costo_unitario"] = _num(l.get("costo"))
+            item["lotes"].append(lote)
+
+    principal = f.get("imagen") or None
+    extras = query(
+        "SELECT id, url, orden FROM producto_imagenes "
+        "WHERE producto_id = %s AND tenant_id = %s ORDER BY orden ASC",
+        (producto_id, tenant_id),
+    )
+    fotos: list[dict] = []
+    if principal and principal != "No hay foto":
+        fotos.append({"id": None, "url": principal, "orden": 0, "es_principal": True})
+    vistos = {principal} if principal and principal != "No hay foto" else set()
+    for e in extras:
+        if e.get("url") and e["url"] not in vistos:
+            fotos.append({
+                "id": e["id"], "url": e["url"], "orden": e.get("orden"),
+                "es_principal": False,
+            })
+            vistos.add(e["url"])
+    item["fotos_count"] = len(fotos)
+    if incluir_fotos:
+        item["fotos"] = fotos
+    return item
+
+
 # ── Ficha interna de datos_para_publicar ─────────────────────────────────────
 # obtener_producto y obtener_fotos NO son tools del MCP (se retiraron por
 # redundantes): son las funciones que datos_para_publicar compone en un solo

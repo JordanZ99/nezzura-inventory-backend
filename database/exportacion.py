@@ -175,7 +175,7 @@ def get_datos_tenant(tenant_id: str) -> dict:
     if "gastos" in tablas:
         data["gastos"] = query(
             "SELECT id, Fecha, Categoria, Descripcion, Monto, Estado, Gasto_Programado_ID "
-            "FROM gastos WHERE Tenant_ID = %s ORDER BY Fecha DESC",
+            "FROM gastos WHERE Tenant_ID = %s AND eliminado_en IS NULL ORDER BY Fecha DESC",
             (tenant_id,)
         )
 

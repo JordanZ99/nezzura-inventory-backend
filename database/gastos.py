@@ -120,7 +120,7 @@ def get_gastos(
     """
     sql = (
         "SELECT id, Fecha, Categoria, Descripcion, Monto, Estado, Gasto_Programado_ID "
-        "FROM gastos WHERE Tenant_ID = %s"
+        "FROM gastos WHERE Tenant_ID = %s AND eliminado_en IS NULL"
     )
     params: list = [tenant_id]
     if desde is not None:
@@ -142,23 +142,158 @@ def insertar_gasto(
     estado: str = "pagado",
     gasto_programado_id: str | None = None
 ) -> dict:
-    """Inserta un nuevo gasto."""
+    """Inserta un nuevo gasto y devuelve el ID creado."""
     cat = categoria.strip()
     desc = descripcion.strip()
     # Dual-write (migración 031): fecha TEXT = copia legada;
     # fecha_negocio DATE = día contable canónico en la zona del negocio.
-    execute(
+    filas = query(
         "INSERT INTO gastos (Fecha, fecha_negocio, Categoria, Descripcion, Monto, Tenant_ID, Estado, Gasto_Programado_ID) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (fecha, fecha_negocio_de(fecha, tenant_id), cat, desc, monto, tenant_id, estado, gasto_programado_id)
     )
-    return {"ok": True}
+    return {"ok": True, "id": filas[0]["id"]}
+
+
+def buscar_gastos(
+    tenant_id: str,
+    desde: date | None = None,
+    hasta: date | None = None,
+    categoria: str | None = None,
+    texto: str | None = None,
+    monto_min: float | None = None,
+    monto_max: float | None = None,
+    incluir_descartados: bool = False,
+    incluir_eliminados: bool = False,
+    pagina: int = 1,
+    limite: int = 20,
+) -> dict:
+    """Lista/busca gastos con filtros combinables (fecha del día del negocio,
+    categoría, texto en descripción/categoría y rango de monto). Excluye
+    descartados y eliminados salvo que se pidan explícitamente."""
+    pagina = max(1, int(pagina or 1))
+    limite = max(1, min(int(limite or 20), 100))
+    where = ["Tenant_ID = %s"]
+    params: list = [tenant_id]
+    if not incluir_eliminados:
+        where.append("eliminado_en IS NULL")
+    if not incluir_descartados:
+        where.append("lower(COALESCE(Estado, '')) <> 'descartado'")
+    if desde is not None:
+        where.append("fecha_negocio >= %s")
+        params.append(desde)
+    if hasta is not None:
+        where.append("fecha_negocio <= %s")
+        params.append(hasta)
+    if categoria and categoria.strip():
+        where.append("Categoria ILIKE %s")
+        params.append(f"%{categoria.strip()}%")
+    if texto and texto.strip():
+        where.append("(Descripcion ILIKE %s OR Categoria ILIKE %s)")
+        params.extend([f"%{texto.strip()}%", f"%{texto.strip()}%"])
+    if monto_min is not None:
+        where.append("Monto >= %s")
+        params.append(float(monto_min))
+    if monto_max is not None:
+        where.append("Monto <= %s")
+        params.append(float(monto_max))
+    clausula = " AND ".join(where)
+    total = query(
+        f"SELECT COUNT(*) AS c FROM gastos WHERE {clausula}", tuple(params)
+    )[0]["c"]
+    filas = query(
+        f"SELECT id, Fecha, to_char(fecha_negocio, 'YYYY-MM-DD') AS fecha_negocio, "
+        f"Categoria, Descripcion, Monto, Estado, Gasto_Programado_ID, "
+        f"eliminado_en, eliminado_motivo "
+        f"FROM gastos WHERE {clausula} "
+        f"ORDER BY fecha_negocio DESC, id DESC LIMIT %s OFFSET %s",
+        tuple(params) + (limite, (pagina - 1) * limite),
+    )
+    gastos = []
+    for f in filas:
+        item = {
+            "id": f["id"],
+            "fecha": f.get("fecha_negocio") or f.get("fecha"),
+            "fecha_texto": f.get("fecha"),
+            "categoria": f.get("categoria"),
+            "descripcion": f.get("descripcion"),
+            "monto": round(float(f.get("monto") or 0), 2),
+            "estado": f.get("estado"),
+            "gasto_programado_id": str(f["gasto_programado_id"]) if f.get("gasto_programado_id") else None,
+        }
+        if f.get("eliminado_en") is not None:
+            item["eliminado"] = True
+            item["eliminado_motivo"] = f.get("eliminado_motivo")
+        gastos.append(item)
+    return {
+        "gastos": gastos,
+        "total": int(total or 0),
+        "pagina": pagina,
+        "paginas": max(1, -(-int(total or 0) // limite)),
+        "limite": limite,
+    }
+
+
+def get_gasto(tenant_id: str, gasto_id: int, incluir_eliminados: bool = False) -> dict | None:
+    """Ficha de un gasto por id (mismo tenant). None si no existe."""
+    sql = (
+        "SELECT id, Fecha, to_char(fecha_negocio, 'YYYY-MM-DD') AS fecha_negocio, "
+        "Categoria, Descripcion, Monto, Estado, Gasto_Programado_ID, "
+        "eliminado_en, eliminado_motivo "
+        "FROM gastos WHERE id = %s AND Tenant_ID = %s"
+    )
+    if not incluir_eliminados:
+        sql += " AND eliminado_en IS NULL"
+    filas = query(sql, (gasto_id, tenant_id))
+    if not filas:
+        return None
+    f = filas[0]
+    item = {
+        "id": f["id"],
+        "fecha": f.get("fecha_negocio") or f.get("fecha"),
+        "fecha_texto": f.get("fecha"),
+        "categoria": f.get("categoria"),
+        "descripcion": f.get("descripcion"),
+        "monto": round(float(f.get("monto") or 0), 2),
+        "estado": f.get("estado"),
+        "gasto_programado_id": str(f["gasto_programado_id"]) if f.get("gasto_programado_id") else None,
+    }
+    if f.get("eliminado_en") is not None:
+        item["eliminado"] = True
+        item["eliminado_motivo"] = f.get("eliminado_motivo")
+    return item
 
 
 def eliminar_gasto(gasto_id: int, tenant_id: str) -> dict:
-    """Elimina un gasto por id."""
+    """Elimina un gasto por id (hard delete del gestor)."""
     execute("DELETE FROM gastos WHERE id=%s AND Tenant_ID = %s", (gasto_id, tenant_id))
     return {"ok": True, "id": gasto_id}
+
+
+def eliminar_gasto_soft(gasto_id: int, tenant_id: str, motivo: str = "") -> dict:
+    """Soft delete (MCP): conserva la fila para auditoría pero la excluye de
+    listados y cálculos. Idempotente sobre el estado final."""
+    filas = query(
+        "UPDATE gastos SET eliminado_en = COALESCE(eliminado_en, now()), "
+        "eliminado_motivo = COALESCE(NULLIF(%s, ''), eliminado_motivo) "
+        "WHERE id = %s AND Tenant_ID = %s RETURNING id, Estado, eliminado_en",
+        ((motivo or "").strip(), gasto_id, tenant_id),
+    )
+    if not filas:
+        return {"ok": False, "mensaje": "Gasto no encontrado"}
+    return {"ok": True, "id": gasto_id, "estado": "eliminado"}
+
+
+def descartar_gasto_mcp(gasto_id: int, tenant_id: str) -> dict:
+    """Anula un gasto desde MCP (estado 'descartado', reversible en el gestor)."""
+    filas = query(
+        "UPDATE gastos SET Estado = 'descartado' WHERE id = %s AND Tenant_ID = %s "
+        "AND eliminado_en IS NULL RETURNING id, Estado",
+        (gasto_id, tenant_id),
+    )
+    if not filas:
+        return {"ok": False, "mensaje": "Gasto no encontrado"}
+    return {"ok": True, "id": gasto_id, "estado": filas[0]["estado"]}
 
 
 def confirmar_gasto(gasto_id: int, tenant_id: str) -> dict:
@@ -179,12 +314,16 @@ def descartar_gasto(gasto_id: int, tenant_id: str) -> dict:
     return {"ok": True, "id": gasto_id, "estado": "descartado"}
 
 
-def actualizar_gasto(gasto_id: int, monto: float, categoria: str, descripcion: str, tenant_id: str, origen: str = "") -> dict:
+def actualizar_gasto(
+    gasto_id: int, monto: float, categoria: str, descripcion: str, tenant_id: str,
+    origen: str = "", clave_id: int | None = None,
+) -> dict:
     """Actualiza monto, categoría y descripción de un gasto existente.
     El Historial (068) registra TODA edición — la haga el dueño o el agente
     IA ('agente_ia' en origen la atribuye) — con el diff de lo que cambió."""
     viejo = query(
-        "SELECT Monto, Categoria, Descripcion FROM gastos WHERE id = %s AND Tenant_ID = %s",
+        "SELECT Monto, Categoria, Descripcion FROM gastos "
+        "WHERE id = %s AND Tenant_ID = %s AND eliminado_en IS NULL",
         (gasto_id, tenant_id),
     )
     execute(
@@ -218,6 +357,7 @@ def actualizar_gasto(gasto_id: int, monto: float, categoria: str, descripcion: s
                 resumen=resumen,
                 entidad_id=gasto_id,
                 detalle=diff,
+                clave_id=clave_id,
             )
     except Exception:
         pass

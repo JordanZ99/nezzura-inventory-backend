@@ -258,7 +258,10 @@ def _avisos_venta_libre(descripciones: list[str], tenant_id: str) -> list[dict]:
 
 # ── PROPOSER: valida TODO y guarda el borrador (no toca el inventario) ────────
 
-def proponer_venta(tenant_id: str, clave_id: int, items, pago=None, fecha=None, nota="") -> dict:
+def proponer_venta(
+    tenant_id: str, clave_id: int, items, pago=None, fecha=None, nota="",
+    con_costos: bool = False,
+) -> dict:
     """
     Valida el carrito completo (fail-early) y guarda el borrador
     tipo 'registrar_venta'. Devuelve el desglose REAL para que el dueño lo
@@ -329,23 +332,38 @@ def proponer_venta(tenant_id: str, clave_id: int, items, pago=None, fecha=None, 
             categoria = str(item.get("categoria") or "").strip() or None
             if categoria and len(categoria) > 60:
                 return {"error": f"El renglón {i}: la categoría no puede pasar de 60 caracteres."}
+            costo_unitario = 0.0
+            if item.get("costo_unitario") is not None:
+                try:
+                    costo_unitario = round(float(item["costo_unitario"]), 2)
+                except (TypeError, ValueError):
+                    return {"error": f"El renglón {i}: el costo_unitario debe ser un número."}
+                if costo_unitario < 0:
+                    return {"error": f"El renglón {i}: el costo_unitario no puede ser negativo."}
 
             resueltos.append({
                 "tipo_item": "venta_libre",
                 "descripcion": descripcion,
                 "cantidad": cantidad,
                 "precio_real": precio_real,
+                "costo_unitario": costo_unitario,
                 "categoria": categoria,
                 "motivo": motivo,
             })
-            desglose.append({
+            renglon_libre = {
                 "venta_libre": True,
                 "descripcion": descripcion,
                 "cantidad": cantidad,
                 "precio_unitario": precio_real,
                 "subtotal": round(precio_real * cantidad, 2),
                 "motivo": motivo,
-            })
+            }
+            if item.get("costo_unitario") is not None and con_costos:
+                renglon_libre["costo_unitario"] = costo_unitario
+                renglon_libre["ganancia_estimada"] = round(
+                    (precio_real - costo_unitario) * cantidad, 2
+                )
+            desglose.append(renglon_libre)
             libres_descripcion.append(descripcion)
             continue
 
@@ -714,7 +732,7 @@ def proponer_venta(tenant_id: str, clave_id: int, items, pago=None, fecha=None, 
 
 # ── CONFIRMAR: registra DESDE LO GUARDADO con el motor del POS ────────────────
 
-def confirmar_venta(tenant_id: str, datos: dict) -> dict:
+def confirmar_venta(tenant_id: str, datos: dict, clave_id: int | None = None) -> dict:
     """
     Cobra el carrito del borrador con cobrar_carrito (PEPS, pago, orden,
     turno abierto), ajusta la fecha del ticket si era otro día y lo deja en el
@@ -746,8 +764,9 @@ def confirmar_venta(tenant_id: str, datos: dict) -> dict:
             return {
                 "error": (
                     "La venta libre no está disponible: este negocio no tiene "
-                    "el producto genérico 'Venta libre' activo. Créalo en el "
-                    "gestor o elimina los renglones de venta libre."
+                    "el producto genérico 'Venta libre' activo. Créalo con "
+                    "proponer_producto (rol Inventario) o elimina los renglones "
+                    "de venta libre."
                 )
             }
         nombre_generico = filas[0]["producto"]
@@ -761,7 +780,9 @@ def confirmar_venta(tenant_id: str, datos: dict) -> dict:
                 "precio_real": it["precio_real"],
                 "descripcion": it["descripcion"],
                 "categoria": it.get("categoria"),
-                "costo": 0,  # la venta libre no descuenta inventario ni costo
+                # La venta libre no descuenta inventario, pero SÍ guarda el
+                # costo declarado para calcular ganancia real (P0).
+                "costo": float(it.get("costo_unitario") or 0),
             })
         else:
             item = {
@@ -820,13 +841,17 @@ def confirmar_venta(tenant_id: str, datos: dict) -> dict:
             ),
             entidad_id=orden_id,
             detalle=detalle,
+            clave_id=clave_id,
         )
     except Exception:
         pass
 
     respuesta = {
         "ok": True,
+        "id": str(orden_id) if orden_id else None,
+        "orden_id": str(orden_id) if orden_id else None,
         "n_ticket": n_ticket,
+        "estado": "Activa",
         "total_cobrado": total,
         "metodo_pago": resultado.get("metodo_pago"),
         "propina": resultado.get("propina"),

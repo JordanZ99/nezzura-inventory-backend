@@ -367,6 +367,7 @@ def crear_producto_completo(
     variaciones: list[dict] | None = None,   # [{nombre, precio, stock_inicial?, costo?}] — aplica a cualquier tipo
     recetas: list[dict] | None = None,       # [{material, cantidad}] — solo compuestos
     origen: str = "",                        # 'agente_ia' si el alta viene del conector MCP (nivel 3)
+    clave_id: int | None = None,             # clave MCP que hizo el alta (089)
 ) -> dict:
     """
     Crea un producto con TODO en una sola transacción (todo-o-nada):
@@ -474,6 +475,7 @@ def crear_producto_completo(
                 resumen=resumen_actividad,
                 entidad_id=product_id,
                 detalle=detalle_actividad,
+                clave_id=clave_id,
             )
         except Exception:
             pass
@@ -518,6 +520,7 @@ def actualizar_producto(
     costo_servicio: float | None = None,
     precio_servicio: float | None = None,
     origen: str = "",   # 'agente_ia' si la edición viene del conector MCP (nivel 3)
+    clave_id: int | None = None,  # clave MCP que hizo la edición (089)
 ) -> dict:
     producto = producto.strip()
     descripcion = descripcion.strip()
@@ -714,6 +717,7 @@ def actualizar_producto(
                 resumen=resumen,
                 entidad_id=(prod[0]["id"] if prod else None),
                 detalle=diff,
+                clave_id=clave_id,
             )
     except Exception:
         pass

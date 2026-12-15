@@ -49,6 +49,11 @@ _LIMITE_POR_NIVEL = {1: 1000, 2: 300, 3: 100}
 # destructiveHint=True: Muse pide aprobación humana en cada llamada.
 LIMITE_ESCRITURAS_DIARIO = 1000
 
+# Cuota SEPARADA de correcciones/anulaciones (migración 089): el gerente que
+# corrige errores no debe quedarse sin cupo para operar (ni un bucle de
+# correcciones debe ser ilimitado). Bucket propio, mismo default generoso.
+LIMITE_CORRECCIONES_DIARIO = 1000
+
 
 def _hashear(clave: str) -> str:
     return hashlib.sha256(clave.encode("utf-8")).hexdigest()
@@ -401,6 +406,43 @@ def contar_escritura(clave_id: int) -> bool:
                 return False
             cur.execute(
                 "UPDATE mcp_api_keys SET escrituras_hoy = %s, dia_escrituras = %s "
+                "WHERE id = %s",
+                (usadas + 1, hoy, clave_id),
+            )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_conn(conn)
+
+
+def contar_correccion(clave_id: int) -> bool:
+    """
+    Reserva una cuota de CORRECCIÓN (anulación, eliminación, deshacer o
+    edición) para una clave. Bucket separado de contar_escritura (089).
+    Devuelve False si alcanzó su límite diario.
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                "SELECT correcciones_hoy, dia_correcciones "
+                "FROM mcp_api_keys WHERE id = %s FOR UPDATE",
+                (clave_id,),
+            )
+            fila = cur.fetchone()
+            if not fila:
+                conn.rollback()
+                return False
+            hoy = date.today()
+            usadas = fila["correcciones_hoy"] if fila["dia_correcciones"] == hoy else 0
+            if usadas >= LIMITE_CORRECCIONES_DIARIO:
+                conn.rollback()
+                return False
+            cur.execute(
+                "UPDATE mcp_api_keys SET correcciones_hoy = %s, dia_correcciones = %s "
                 "WHERE id = %s",
                 (usadas + 1, hoy, clave_id),
             )

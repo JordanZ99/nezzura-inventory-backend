@@ -13,6 +13,8 @@
 # nivel SQL que el catálogo).
 # ==============================================================================
 
+from datetime import date, timedelta
+
 from database import mcp_analisis
 from database.analitica import _ACTIVO
 from database.conexion import query
@@ -52,24 +54,56 @@ def _ventana(tenant_id: str, periodo: str) -> tuple:
 
 def ventas_recientes(
     tenant_id: str, periodo: str = "30dias", pagina: int = 1, limite: int = 20,
-    con_costos: bool = False,
+    con_costos: bool = False, texto: str = "", desde: str = "", hasta: str = "",
+    monto_min: float | None = None, monto_max: float | None = None,
+    incluir_anuladas: bool = False,
 ) -> dict:
     """
-    Venta por venta, la más nueva primero. columna_costo: sin el permiso
-    ver_costos, costo_unitario y ganancia NO se seleccionan de la base.
+    Venta por venta, la más nueva primero, con filtros opcionales de texto
+    (producto, descripción, categoría o ticket), fechas del día del negocio
+    (desde/hasta inclusivos; reemplazan al periodo), rango de monto y para
+    incluir anuladas. Sin el permiso ver_costos, costo_unitario y ganancia NO
+    se seleccionan de la base.
     """
-    periodo, desde_ts, hasta_ts = _ventana(tenant_id, periodo)
+    if str(desde or "").strip() or str(hasta or "").strip():
+        try:
+            d_desde = date.fromisoformat(str(desde).strip()) if str(desde or "").strip() else None
+            d_hasta = date.fromisoformat(str(hasta).strip()) if str(hasta or "").strip() else None
+        except ValueError:
+            raise ValueError("Fechas inválidas: usa formato YYYY-MM-DD en 'desde' y 'hasta'.")
+        if d_desde and d_hasta and d_desde > d_hasta:
+            raise ValueError("'desde' no puede ser posterior a 'hasta'.")
+        hasta_excl = (d_hasta + timedelta(days=1)) if d_hasta else None
+        desde_ts, hasta_ts = ventana_ts_de_rango(tenant_id, d_desde, hasta_excl)
+        periodo = "rango"
+    else:
+        periodo, desde_ts, hasta_ts = _ventana(tenant_id, periodo)
     limite = max(1, min(int(limite or 20), _TOPE_PAGINA))
     pagina = max(1, int(pagina or 1))
 
-    filtros = ["v.tenant_id = %s", _ACTIVO.replace("estado", "v.Estado")]
+    filtros = ["v.tenant_id = %s"]
     params: list = [tenant_id]
+    if not incluir_anuladas:
+        filtros.append(_ACTIVO.replace("estado", "v.Estado"))
     if desde_ts is not None:
         filtros.append("v.fecha_ts >= %s")
         params.append(desde_ts)
     if hasta_ts is not None:
         filtros.append("v.fecha_ts < %s")
         params.append(hasta_ts)
+    if texto and texto.strip():
+        patron = f"%{texto.strip()}%"
+        filtros.append(
+            "(v.Producto ILIKE %s OR COALESCE(v.descripcion, '') ILIKE %s "
+            "OR COALESCE(v.categoria, '') ILIKE %s OR v.n_ticket::text ILIKE %s)"
+        )
+        params.extend([patron, patron, patron, patron])
+    if monto_min is not None:
+        filtros.append("v.Total_Venta >= %s")
+        params.append(float(monto_min))
+    if monto_max is not None:
+        filtros.append("v.Total_Venta <= %s")
+        params.append(float(monto_max))
     where = " AND ".join(filtros)
 
     # La columna Estado es minúscula en producción; el replace de arriba la
@@ -87,7 +121,7 @@ def ventas_recientes(
                v.Producto AS producto, v.Cantidad AS cantidad,
                v.Precio_Real AS precio_real, v.Total_Venta AS total,
                {cols_costo}
-               v.tipo_producto, v.variacion
+               v.estado, v.tipo_producto, v.variacion, v.descripcion
         FROM ventas v
         WHERE {where}
         ORDER BY v.fecha_ts DESC, v.id DESC
@@ -116,6 +150,10 @@ def ventas_recientes(
         if con_costos:
             item["costo_unitario"] = _num(f.get("costo_unitario"))
             item["ganancia"] = _num(f.get("ganancia"))
+        if incluir_anuladas:
+            item["estado"] = f.get("estado")
+            if f.get("descripcion"):
+                item["descripcion"] = f.get("descripcion")
         ventas.append(item)
 
     return {
@@ -129,6 +167,68 @@ def ventas_recientes(
 
 
 # ── Tool: top_vendidos ───────────────────────────────────────────────────────
+
+def ver_venta(tenant_id: str, venta_id: int, con_costos: bool = False) -> dict:
+    """Ficha de un renglón de venta por ID (incluye anulados para verificar el
+    estado final). Costo y ganancia solo con permiso ver_costos."""
+    try:
+        venta_id = int(venta_id)
+    except (TypeError, ValueError):
+        return {"error": "El id de la venta debe ser un número."}
+    cols_costo = "v.Costo_Unitario AS costo_unitario, v.Ganancia_Bruta AS ganancia," if con_costos else ""
+    filas = query(
+        f"""
+        SELECT v.id, v.n_ticket, v.fecha_ts, v.Fecha AS fecha_texto,
+               v.Producto AS producto, v.producto_id, v.descripcion, v.categoria,
+               v.Cantidad AS cantidad, v.Precio_Lista AS precio_lista,
+               v.Precio_Real AS precio_real, v.Total_Venta AS total,
+               {cols_costo}
+               v.Estado AS estado, v.tipo_producto, v.variacion, v.consumo,
+               v.ID_Lote AS id_lote, v.orden_id
+        FROM ventas v
+        WHERE v.id = %s AND v.tenant_id = %s
+        """,
+        (venta_id, tenant_id),
+    )
+    if not filas:
+        return {"error": f"No existe la venta con id {venta_id}."}
+    f = filas[0]
+    zona = zona_tenant(tenant_id)
+    ts = f.get("fecha_ts")
+    item = {
+        "id": f["id"],
+        "ticket": f.get("n_ticket"),
+        "fecha": ts.astimezone(zona).isoformat() if ts else f.get("fecha_texto"),
+        "producto": f.get("producto"),
+        "producto_id": f.get("producto_id"),
+        "descripcion": f.get("descripcion"),
+        "categoria": f.get("categoria"),
+        "variacion": f.get("variacion") or None,
+        "cantidad": _stock(f.get("cantidad")),
+        "precio_unitario": _num(f.get("precio_real")),
+        "total": _num(f.get("total")),
+        "tipo": f.get("tipo_producto") or "stock",
+        "estado": f.get("estado"),
+        "id_lote": f.get("id_lote"),
+        "orden_id": str(f["orden_id"]) if f.get("orden_id") else None,
+    }
+    if f.get("consumo"):
+        item["consumo"] = f.get("consumo")
+    if con_costos:
+        item["costo_unitario"] = _num(f.get("costo_unitario"))
+        item["ganancia"] = _num(f.get("ganancia"))
+    if f.get("orden_id"):
+        orden = query(
+            "SELECT estado, total, metodo_pago, pagos FROM ordenes "
+            "WHERE id = %s::uuid AND tenant_id = %s",
+            (f["orden_id"], tenant_id),
+        )
+        if orden:
+            item["ticket_estado"] = orden[0].get("estado")
+            item["ticket_total"] = _num(orden[0].get("total"))
+            item["metodo_pago"] = orden[0].get("metodo_pago")
+    return item
+
 
 def top_vendidos(
     tenant_id: str, periodo: str = "30dias", limite: int = 10,

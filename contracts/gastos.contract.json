@@ -19,6 +19,8 @@
           "description": "'pagado' = confirmado y descontado del flujo. 'pendiente' = agendado sin cobrar aún. 'descartado' = cancelado."
         },
         "gasto_programado_id": { "type": ["string", "null"], "format": "uuid", "description": "UUID de la regla de gasto programado que generó este gasto. null = gasto manual." },
+        "eliminado_en": { "type": ["string", "null"], "format": "date-time", "description": "Soft delete MCP (migración 089): fecha en que se eliminó lógicamente. null = vigente. Los listados y cálculos ignoran los gastos con eliminado_en no nulo." },
+        "eliminado_motivo": { "type": ["string", "null"], "description": "Motivo declarado al eliminar lógicamente el gasto." },
         "created_at": { "type": "string", "format": "date-time" }
       },
       "campos_escritura_POST": {
@@ -36,8 +38,8 @@
       },
       "acciones_especiales": {
         "PUT /gastos/{id}/confirmar": "Cambia estado a 'pagado'",
-        "PUT /gastos/{id}/descartar": "Cambia estado a 'descartado'",
-        "DELETE /gastos/{id}": "Elimina el gasto permanentemente"
+        "PUT /gastos/{id}/descartar": "Cambia estado a 'descartado' (anulación reversible)",
+        "DELETE /gastos/{id}": "Elimina el gasto permanentemente (hard delete del gestor). El MCP usar eliminar_gasto = soft delete con eliminado_en/motivo."
       }
     },
 

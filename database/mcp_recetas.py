@@ -554,7 +554,7 @@ def proponer_receta(tenant_id: str, clave_id: int, producto, cambios) -> dict:
     }
 
 
-def confirmar_receta(tenant_id: str, datos: dict) -> dict:
+def confirmar_receta(tenant_id: str, datos: dict, clave_id: int | None = None) -> dict:
     """Aplica los cambios guardados en el borrador consumido. Los helpers de
     database/recetas.py validan tenant y pertenencia en cada fila."""
     if not isinstance(datos, dict) or datos.get("tipo") != "editar_receta":
@@ -622,11 +622,14 @@ def confirmar_receta(tenant_id: str, datos: dict) -> dict:
         entidad_id=datos.get("producto_id"),
         detalle={"origen": "agente_ia", "producto": producto,
                  "cambios": operaciones},
+        clave_id=clave_id,
     )
     return {
         "ok": True,
+        "id": datos.get("producto_id"),
         "producto": producto,
         "producto_id": datos.get("producto_id"),
+        "estado": "receta_actualizada",
         "materiales": materiales,
         "disponibilidad_estimada": disponible,
         "resumen": resumen,

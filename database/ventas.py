@@ -333,7 +333,7 @@ def _anidar_renglones(tenant_id: str, ordenes: list[dict]) -> None:
         if o is not None:
             o["ventas"].append(r)
 
-def insertar_venta(venta: dict, tenant_id: str, conn=None) -> None:
+def insertar_venta(venta: dict, tenant_id: str, conn=None) -> int | None:
     """
     Inserta una venta etiquetada con el tenant_id.
 
@@ -385,9 +385,11 @@ def insertar_venta(venta: dict, tenant_id: str, conn=None) -> None:
     )
     if conn is not None:
         with conn.cursor() as cur:
-            cur.execute(sql, params)
-    else:
-        execute(sql, params)
+            cur.execute(sql + " RETURNING id", params)
+            fila = cur.fetchone()
+            return fila["id"] if isinstance(fila, dict) else fila[0]
+    filas = query(sql + " RETURNING id", params)
+    return filas[0]["id"] if filas else None
 
 def _resolver_receta_compuesto(cur, producto: str, variacion: str | None, tenant_id: str) -> list[dict]:
     """
@@ -544,7 +546,8 @@ def _revertir_consumo(cur, consumo: list[dict] | None, tenant_id: str, origen: s
 def _registrar_edicion_venta(
     tenant_id: str, venta_id: int, v: dict,
     fecha_nueva: str, cantidad_nueva: float, precio_nuevo: float,
-    conn=None, origen: str = "",
+    conn=None, origen: str = "", costo_nuevo: float | None = None,
+    clave_id: int | None = None,
 ) -> None:
     """
     Historial (068): TODA edición de venta queda registrada — la haga el
@@ -569,6 +572,13 @@ def _registrar_edicion_venta(
                 diff["precio_real"] = [viejo_precio, round(float(precio_nuevo), 2)]
         except (TypeError, ValueError):
             pass
+        if costo_nuevo is not None:
+            try:
+                viejo_costo = round(float(v.get("costo_unitario") or 0), 2)
+                if viejo_costo != round(float(costo_nuevo), 2):
+                    diff["costo_unitario"] = [viejo_costo, round(float(costo_nuevo), 2)]
+            except (TypeError, ValueError):
+                pass
         try:
             viejo_dia = fecha_negocio_de(v.get("fecha_ts") or v.get("fecha"), tenant_id)
             nuevo_dia = fecha_negocio_de(fecha_nueva, tenant_id)
@@ -589,12 +599,13 @@ def _registrar_edicion_venta(
                 entidad_id=venta_id,
                 detalle=diff,
                 conn=conn,
+                clave_id=clave_id,
             )
     except Exception:
         pass
 
 
-def actualizar_venta(venta_id: int, fecha: str, cantidad: float, precio_real: float, costo_unitario: float, total_venta: float, ganancia_bruta: float, tenant_id: str, origen: str = "") -> dict:
+def actualizar_venta(venta_id: int, fecha: str, cantidad: float, precio_real: float, costo_unitario: float, total_venta: float, ganancia_bruta: float, tenant_id: str, origen: str = "", clave_id: int | None = None) -> dict:
     """Modifica una venta asegurando pertenencia del tenant y re-calculando stocks."""
     conn = get_conn()
     try:
@@ -686,7 +697,7 @@ def actualizar_venta(venta_id: int, fecha: str, cantidad: float, precio_real: fl
                 )
                 # La orden debe reflejar el renglón editado
                 _recalcular_orden(cur, v.get("orden_id"), tenant_id)
-                _registrar_edicion_venta(tenant_id, venta_id, v, fecha, cantidad, precio_real, conn=conn, origen=origen)
+                _registrar_edicion_venta(tenant_id, venta_id, v, fecha, cantidad, precio_real, conn=conn, origen=origen, costo_nuevo=costo_unitario, clave_id=clave_id)
                 conn.commit()
                 return {"ok": True, "id": venta_id}
             elif dif > 0:
@@ -744,7 +755,7 @@ def actualizar_venta(venta_id: int, fecha: str, cantidad: float, precio_real: fl
 
             # 4. La orden debe reflejar el renglón editado
             _recalcular_orden(cur, v.get("orden_id"), tenant_id)
-            _registrar_edicion_venta(tenant_id, venta_id, v, fecha, cantidad, precio_real, conn=conn, origen=origen)
+            _registrar_edicion_venta(tenant_id, venta_id, v, fecha, cantidad, precio_real, conn=conn, origen=origen, costo_nuevo=costo_unitario, clave_id=clave_id)
             conn.commit()
             return {"ok": True, "id": venta_id}
     except Exception as e:
@@ -752,6 +763,110 @@ def actualizar_venta(venta_id: int, fecha: str, cantidad: float, precio_real: fl
         return {"ok": False, "mensaje": f"Error: {str(e)}"}
     finally:
         release_conn(conn)
+
+def reemplazar_producto_venta(
+    venta_id: int,
+    producto_nuevo_id: int,
+    producto_nuevo: str,
+    variacion_nueva: str | None,
+    cantidad: float,
+    precio_real: float,
+    fecha: str,
+    tenant_id: str,
+    origen: str = "",
+    clave_id: int | None = None,
+) -> dict:
+    """
+    Cambia el PRODUCTO de un renglón de venta en UNA sola transacción:
+      1. Restaura el stock/consumo del renglón original (lotes exactos).
+      2. Marca el renglón original como Inactivo (queda trazabilidad).
+      3. Crea los renglones del producto nuevo con el motor del POS
+         (_preparar_renglones_carrito: PEPS, variaciones, receta) bajo la
+         MISMA orden, fecha y ticket. La cabecera y los pagos se recalculan
+         con _recalcular_orden, así que fecha, pagos y ticket no se pierden.
+    Devuelve {ok, id_original, ventas_nuevas, stock_restaurado}.
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT * FROM ventas WHERE id=%s AND tenant_id=%s FOR UPDATE",
+                (venta_id, tenant_id),
+            )
+            v = cur.fetchone()
+            if not v or v.get("estado") == "Inactivo":
+                return {"ok": False, "mensaje": "Venta no encontrada"}
+
+            cur.execute(
+                "SELECT id, Producto AS producto, tipo_producto, Estado AS estado "
+                "FROM productos WHERE id=%s AND tenant_id=%s",
+                (producto_nuevo_id, tenant_id),
+            )
+            p = cur.fetchone()
+            if not p:
+                return {"ok": False, "mensaje": "El producto nuevo no existe."}
+            if (p.get("estado") or "Activo") != "Activo":
+                return {"ok": False, "mensaje": f"'{p['producto']}' está inactivo."}
+            tipo = p.get("tipo_producto") or "stock"
+            if tipo not in ("stock", "compuesto"):
+                return {"ok": False, "mensaje": "Solo se puede cambiar a un producto de stock o compuesto."}
+
+            concepto = f"Cambio de producto de la venta #{venta_id}"
+            stock_restaurado = _restaurar_stock_venta(cur, v, tenant_id, concepto=concepto)
+
+            cur.execute(
+                "UPDATE ventas SET Estado='Inactivo' WHERE id=%s AND tenant_id=%s",
+                (venta_id, tenant_id),
+            )
+
+            item = {
+                "producto": p["producto"],
+                "cantidad": float(cantidad),
+                "precio_real": float(precio_real),
+            }
+            vn = str(variacion_nueva or "").strip()
+            if vn:
+                item["variacion"] = vn
+            try:
+                filas = _preparar_renglones_carrito(conn, [item], tenant_id)
+            except ValueError as e:
+                conn.rollback()
+                return {"ok": False, "mensaje": str(e)}
+
+            fecha_nueva = fecha or str(v.get("fecha") or "")
+            nuevas_ids: list[int] = []
+            for fila in filas:
+                fila["fecha"] = fecha_nueva
+                fila["orden_id"] = v.get("orden_id")
+                fila["n_ticket"] = v.get("n_ticket")
+                fila["producto_id"] = producto_nuevo_id
+                fila["tipo_producto"] = tipo
+                fila["variacion"] = vn
+                nuevo_id = insertar_venta(fila, tenant_id, conn=conn)
+                if nuevo_id:
+                    nuevas_ids.append(nuevo_id)
+            _registrar_ledger_inventario(
+                conn, tenant_id, filas, v.get("orden_id"), v.get("n_ticket")
+            )
+            _recalcular_orden(cur, v.get("orden_id"), tenant_id)
+            _registrar_edicion_venta(
+                tenant_id, venta_id, v, fecha_nueva, float(cantidad), float(precio_real),
+                conn=conn, origen=origen, clave_id=clave_id,
+            )
+            conn.commit()
+            return {
+                "ok": True,
+                "id": venta_id,
+                "id_original": venta_id,
+                "ventas_nuevas": nuevas_ids,
+                "stock_restaurado": stock_restaurado,
+            }
+    except Exception as e:
+        conn.rollback()
+        return {"ok": False, "mensaje": f"Error al cambiar el producto: {str(e)}"}
+    finally:
+        release_conn(conn)
+
 
 def _restaurar_stock_venta(cur, v: dict, tenant_id: str, concepto: str | None = None) -> float:
     """

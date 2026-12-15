@@ -215,7 +215,12 @@ def agregar_lote(
             id_lote=existente[0]["id_lote"], conn=None,
             referencia_id=referencia_id or None, concepto=concepto,
         )
-        return {"accion": "stock_sumado", "producto": producto, "cantidad": stock}
+        return {
+            "accion": "stock_sumado",
+            "producto": producto,
+            "cantidad": stock,
+            "id_lote": existente[0]["id_lote"],
+        }
     else:
         id_lote = str(uuid.uuid4())[:12]
         fecha   = str(ahora_negocio(tenant_id))
