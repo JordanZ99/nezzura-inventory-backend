@@ -26,9 +26,30 @@ DATABASE_URL=postgresql://usuario:password@host:puerto/base_de_datos
 SUPABASE_URL=https://<tu-proyecto>.supabase.co
 SUPABASE_ANON_KEY=<clave anon de supabase>
 FRONTEND_URL=https://<url del frontend>   # para CORS; por defecto https://nezzura-digital.vercel.app
+LICENSE_SECRET=<secreto de 32+ caracteres>  # OBLIGATORIO en produccion; ver abajo
 ```
 
 Nota: el backend tambien acepta `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` como nombres alternativos de las claves de Supabase.
+
+### Licencias del Modo Local
+
+`LICENSE_SECRET` firma los JWT de licencia de dispositivo (HS256). En
+produccion (`RENDER` o `ENV=production`) el arranque **falla** si falta o si
+tiene menos de 32 caracteres: sin el secreto cada proceso firma con uno
+aleatorio en memoria. En desarrollo se avisa por consola y se usa uno aleatorio.
+
+```bash
+python -c "import secrets;print(secrets.token_urlsafe(48))"
+```
+
+Rotacion sin re-activar dispositivos: el secreto nuevo en `LICENSE_SECRET` y el
+viejo en `LICENSE_SECRET_ANTERIOR` (el anterior solo verifica, nunca firma).
+Tras `LICENCIA_DIAS` (14 por defecto) los tokens viejos caducan y la variable
+anterior se puede eliminar.
+
+`MAX_CUERPO_BYTES` (24 MB por defecto) es el tope de cuerpo por request: corta
+un JSON gigante antes de cargarlo en memoria. Los topes finos (fotos de 1 MB,
+delta de catalogo de 16 MB) los aplica cada endpoint.
 
 ## Ejecucion
 

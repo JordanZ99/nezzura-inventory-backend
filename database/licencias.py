@@ -2,10 +2,16 @@
 # backend/database/licencias.py
 # Licencias de dispositivo para el Modo Local (plan "local").
 #
-# Firma de tokens: JWT HS256 con LICENSE_SECRET. Si la variable no está
-# configurada se usa un secreto aleatorio EN MEMORIA (válida, pero cada
-# restart del backend obliga a re-activar dispositivos: sirve para dev).
-# OPERACIÓN SERIA: definir LICENSE_SECRET en Render/producción (32+ bytes).
+# Firma de tokens: JWT HS256 con LICENSE_SECRET. En PRODUCCIÓN el secreto es
+# obligatorio y el boot falla si falta: sin él cada proceso firmaba con un
+# `secrets.token_bytes(32)` en memoria, así que dos workers no se verificaban
+# entre sí y cada deploy invalidaba todos los dispositivos. En desarrollo se
+# mantiene el fallback aleatorio (avisa por consola) para no frenar el trabajo.
+#
+# Rotación sin re-activar a nadie: se define el secreto nuevo en LICENSE_SECRET
+# y el viejo en LICENSE_SECRET_ANTERIOR; el anterior solo VERIFICA (nunca
+# firma). Pasados LICENSE_DIAS (14 por defecto) los tokens viejos caducan y la
+# variable anterior se puede retirar.
 # ==============================================================================
 
 import os
@@ -15,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 
 from database.conexion import execute, query
+from database.entorno import ES_PRODUCCION
 
 # ---------------------------------------------------------------------------
 # Parámetros de la licencia (env-configurables; defaults del modelo acordado)
@@ -25,24 +32,91 @@ MAX_DISPOSITIVOS = int(os.getenv("LICENCIA_MAX_DISPOSITIVOS", "3"))
 # Planes con derecho a Modo Local (hoy solo 'local'; la estructura admite más)
 PLANES_CON_LOCAL = {"local"}
 
-# El secreto: variable de entorno LICENSE_SECRET; fallback en memoria (dev).
-_CARGA = None  # placeholder del secreto efectivo
+# HS256 con menos de 32 caracteres es adivinable por fuerza bruta offline (el
+# token se ve en el dispositivo): no se acepta en producción.
+MIN_LARGO_SECRETO = 32
+
+_GENERAR = 'python -c "import secrets;print(secrets.token_urlsafe(48))"'
+
+# Secretos efectivos: el actual (firma + verifica) y, durante una rotación, el
+# anterior (solo verifica). None = todavía no leídos.
+_SECRETOS: list[bytes] | None = None
 
 
-def _secreto() -> bytes:
-    global _CARGA
-    if _CARGA is None:
-        env = os.getenv("LICENSE_SECRET", "").strip()
-        if env:
-            _CARGA = env.encode()
+def _leer_secreto(nombre: str) -> str:
+    """Lee y valida un secreto del entorno. '' = no definido."""
+    valor = os.getenv(nombre, "").strip()
+    if not valor:
+        return ""
+    if len(valor) < MIN_LARGO_SECRETO:
+        mensaje = (
+            f"{nombre} tiene {len(valor)} caracteres y HS256 necesita al menos "
+            f"{MIN_LARGO_SECRETO}. Genera uno con: {_GENERAR}"
+        )
+        if ES_PRODUCCION:
+            raise RuntimeError(mensaje)
+        print(f"AVISO {mensaje}")
+    return valor
+
+
+def validar_config_licencias() -> dict:
+    """Valida el secreto al arrancar (main.lifespan) y devuelve un resumen.
+
+    En producción falta el secreto = error de configuración: se corta el boot
+    con un mensaje accionable en vez de emitir licencias que mueren con el
+    próximo deploy. El resumen NUNCA incluye el valor del secreto.
+    """
+    actual = _leer_secreto("LICENSE_SECRET")
+    anterior = _leer_secreto("LICENSE_SECRET_ANTERIOR")
+
+    if not actual and ES_PRODUCCION:
+        raise RuntimeError(
+            "LICENSE_SECRET no está configurada y es obligatoria en producción. "
+            "Sin ella cada proceso firma con un secreto aleatorio (los "
+            "dispositivos del Modo Local deben re-activarse en cada restart y "
+            f"dos workers no comparten tokens). Genera uno con: {_GENERAR}"
+        )
+    if anterior and not actual:
+        print("AVISO LICENSE_SECRET_ANTERIOR está definida sin LICENSE_SECRET: se ignora.")
+    elif anterior and anterior == actual:
+        print("AVISO LICENSE_SECRET_ANTERIOR es igual al actual: no hay rotación en curso.")
+    elif anterior:
+        print(
+            "Rotación de licencias en curso: se aceptan tokens firmados con "
+            f"LICENSE_SECRET_ANTERIOR hasta {DIAS_VIGENCIA} días después de su emisión."
+        )
+
+    return {
+        "produccion": ES_PRODUCCION,
+        "secreto_configurado": bool(actual),
+        "rotacion_en_curso": bool(actual and anterior and anterior != actual),
+    }
+
+
+def _secretos() -> list[bytes]:
+    """Secretos de verificación, el actual primero (cacheado por proceso)."""
+    global _SECRETOS
+    if _SECRETOS is None:
+        actual = _leer_secreto("LICENSE_SECRET")
+        anterior = _leer_secreto("LICENSE_SECRET_ANTERIOR")
+        if actual:
+            lista = [actual.encode()]
+            if anterior and anterior != actual:
+                lista.append(anterior.encode())
+            _SECRETOS = lista
         else:
             print(
                 "AVISO LICENSE_SECRET: no está configurada. Se usa un secreto "
                 "aleatorio en memoria — los dispositivos deberán re-activarse "
-                "en cada restart del backend."
+                "en cada restart del backend. Esto es SOLO para desarrollo."
             )
-            _CARGA = secrets.token_bytes(32)
-    return _CARGA
+            _SECRETOS = [secrets.token_bytes(32)]
+    return _SECRETOS
+
+
+def _secreto() -> bytes:
+    """Secreto de FIRMA: siempre el actual. El anterior solo verifica."""
+    return _secretos()[0]
 
 
 def _plan_tenant(tenant_id: str) -> str | None:
@@ -99,16 +173,25 @@ def verificar_licencia(token: str) -> dict:
     La exp vencida NO es error aquí: revalidar es justamente el remedio.
     Devuelve el payload. Un token con exp vencida devuelve el payload con
     'exp_vencida': True.
+
+    Se prueba el secreto actual y, si hay rotación en curso, el anterior: los
+    dispositivos que aún no revalidaron siguen entrando durante la gracia.
     """
-    try:
-        payload = jwt.decode(
-            token,
-            _secreto(),
-            algorithms=["HS256"],
-            options={"verify_exp": False},  # la exp vencida se maneja aparte
-        )
-    except jwt.PyJWTError as e:
-        raise ValueError("Licencia inválida.") from e
+    payload = None
+    for secreto in _secretos():
+        try:
+            payload = jwt.decode(
+                token,
+                secreto,
+                algorithms=["HS256"],
+                options={"verify_exp": False},  # la exp vencida se maneja aparte
+            )
+            break
+        except jwt.PyJWTError:
+            continue  # firma del otro secreto (o token inventado)
+
+    if payload is None:
+        raise ValueError("Licencia inválida.")
 
     if payload.get("typ") != "licencia":
         raise ValueError("Token no es una licencia de dispositivo.")

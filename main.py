@@ -14,6 +14,8 @@ from fastapi.responses import JSONResponse
 from psycopg2.errors import UndefinedTable
 
 from database.conexion import inicializar_db
+from database.entorno import ES_PRODUCCION
+from database.licencias import validar_config_licencias
 from dependencies import get_tenant_id
 from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, licencias, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes
 from muse.server import app_mcp, servidor
@@ -24,6 +26,10 @@ from muse.server import app_mcp, servidor
 # los session managers del transporte streamable HTTP arranquen).
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Configuración de seguridad ANTES de tocar la base: un LICENSE_SECRET
+    # ausente o corto en producción debe tumbar el arranque (y el deploy), no
+    # descubrirse cuando un dispositivo recibe un 401 sin explicación.
+    validar_config_licencias()
     # Crear tablas al arrancar si no existen (cada deploy reinicia el
     # servicio, así que las migraciones corren en el arranque, no por-request)
     inicializar_db()
@@ -47,7 +53,7 @@ async def lifespan(app: FastAPI):
 
 # En producción (Render) no se publica la documentación interactiva: /docs,
 # /redoc y /openapi.json revelan el mapa completo de la API. En local sigue.
-ES_PRODUCCION = bool(os.getenv("RENDER")) or os.getenv("ENV") == "production"
+# (ES_PRODUCCION se define en database/entorno.py.)
 
 app = FastAPI(
     title="Nezzura Digital API",
@@ -71,6 +77,32 @@ origenes_permitidos = [
     "http://127.0.0.1:3001",
     URL_PRODUCCION
 ]
+
+# Tope de cuerpo por request. Starlette lee el body ANTES de validar nada, así
+# que sin este límite un JSON de cientos de MB se carga en memoria (los topes
+# finos de cada endpoint llegan después). Solo actúa si el cliente declara
+# Content-Length —lo hacen los navegadores y fetch—; un body chunked lo acotan
+# los topes internos. 24 MB deja aire para el peor caso legítimo: una imagen
+# de Muse en base64 (tope de 10 MB decodificados ≈ 14 MB de JSON).
+MAX_CUERPO_BYTES = int(os.getenv("MAX_CUERPO_BYTES", str(24 * 1024 * 1024)))
+
+
+@app.middleware("http")
+async def limitar_cuerpo(request: Request, call_next):
+    largo = request.headers.get("content-length")
+    if largo and largo.isdigit() and int(largo) > MAX_CUERPO_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "codigo": "CUERPO_DEMASIADO_GRANDE",
+                "mensaje": (
+                    "El cuerpo del request supera el máximo de "
+                    f"{MAX_CUERPO_BYTES // (1024 * 1024)} MB."
+                ),
+            },
+        )
+    return await call_next(request)
+
 
 # CORS: además de los orígenes fijos, aceptamos cualquier subdominio de Vercel
 # para cubrir preview deployments automáticos sin tener que listarlos uno a uno.
