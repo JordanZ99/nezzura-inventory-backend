@@ -17,10 +17,11 @@
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from database.licencias import ErrorLicencia, tenant_de_licencia
 from database.catalogo_publicado import aplicar_delta, subir_foto_catalogo
+from database.catalogo_esquema import MAX_LARGO_CLAVE, MAX_LARGO_HASH
 from routers.subidas import leer_foto_limitada
 
 router = APIRouter(prefix="/catalogo-publicado", tags=["Catálogo publicado"])
@@ -42,8 +43,11 @@ def _tenant(credentials: HTTPAuthorizationCredentials | None) -> str:
 
 
 class FilaDelta(BaseModel):
-    clave: str                       # '__config__' | 'producto||variacion'
-    hash: str
+    # Topes del esquema del snapshot (database/catalogo_esquema.py): la clave es
+    # el nombre del producto y el hash un djb2 de 8 hex. El contenido de `data`
+    # se valida en profundidad al aplicarlo (esquema por tipo de fila).
+    clave: str = Field(min_length=1, max_length=MAX_LARGO_CLAVE)
+    hash: str = Field(max_length=MAX_LARGO_HASH)
     data: dict | None = None         # None = borrar la fila (delta de borrados)
     orden: int = 0
 

@@ -12,34 +12,19 @@
 # ==============================================================================
 
 import json
-import re
-from urllib.parse import urlparse
 
 from database.conexion import query, execute
 from database.helpers import _obtener_categorias_subquery
-
-# Color personalizable (fondo, hero, elementos): hex #RRGGBB o '' = automático.
-# Este validador vivía en database/posts.py (Posts Automáticos, ya eliminado);
-# el catálogo lo sigue necesitando para fondo_color y hero_color.
-RE_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def _validar_color_texto(valor, campo: str) -> str | None:
-    """
-    Valida un color de la config: hex #RRGGBB o '' (automático).
-    Devuelve el mensaje de error, o None si el valor es válido.
-    """
-    if not isinstance(valor, str) or not (valor == "" or RE_HEX_COLOR.match(valor)):
-        return f"{campo} debe ser un color hex (#RRGGBB) o una cadena vacía para usar el color por defecto"
-    return None
-
-# Claves de fuente display del catálogo (migración 044). Coinciden con
-# frontend/src/lib/catalogo-fuentes.ts — claves nuevas = actualizar ambos lados.
-FUENTES_CATALOGO = ("serif", "sistema", "playfair", "cormorant", "poppins", "quicksand", "oswald", "baloo2")
-
-# Destinos del checkout de la canasta (migración 083). Coinciden con
-# CanastaDestinoEnum de schemas/catalogo.py.
-CANASTA_DESTINOS = ("whatsapp", "instagram")
+# Reglas compartidas con el snapshot del Modo Local (database/catalogo_esquema.py).
+# Se importan con sus nombres privados a propósito: los call sites de este
+# módulo (PATCH del gestor) no cambian y las dos rutas validan exactamente igual.
+from database.catalogo_reglas import (
+    CANASTA_DESTINOS,
+    FUENTES_CATALOGO,
+    _validar_color_texto,
+    _validar_hero_layout,
+    _validar_url_cloudinary,
+)
 
 # SELECT compartido de la config del gestor: config del catálogo + logo y
 # contacto del negocio (tenants). Antes estaba duplicado literal en el GET.
@@ -80,119 +65,6 @@ def obtener_config(tenant_id: str) -> dict:
         _asegurar_config(tenant_id)
         resultado = query(_SELECT_CONFIG_GESTION, (tenant_id,))
     return resultado[0] if resultado else {}
-
-
-def _validar_url_cloudinary(valor: str, campo: str) -> str | None:
-    """Acepta vacío o una URL https de res.cloudinary.com.
-
-    Las URLs de banner/hero/fondo se descargan en el respaldo ZIP; aceptar
-    cualquier host convertía ese endpoint en un SSRF autenticado. El filtro
-    exacto del ZIP es la última barrera; esta evita guardar el vector.
-    """
-    if valor == "":
-        return None
-    try:
-        partes = urlparse(valor)
-    except ValueError:
-        return f"{campo} no es una URL válida"
-    if partes.scheme != "https" or partes.hostname != "res.cloudinary.com":
-        return f"{campo} debe ser una URL https de res.cloudinary.com"
-    return None
-
-
-def _validar_hero_layout(layout) -> str | None:
-    """
-    Valida el layout del bloque hero (migración 049, Fases 1/2): posiciones,
-    flags y el mini-canva de elementos posicionados libremente.
-    Devuelve el mensaje de error, o None si el layout es válido.
-    """
-    if not isinstance(layout, dict):
-        return "hero_layout debe ser un objeto"
-    # Solo se guardan las claves conocidas del bloque hero (esto explica el
-    # subset check): el editor manda el layout COMPLETO al instante, claves
-    # nuevas de Fase 2 se agregan aquí. texto_posicion con whitelist.
-    permitidas = {"texto_posicion", "mostrar_logo", "mostrar_redes", "mostrar_boton", "elementos", "elementos_movil"}
-    if not set(layout.keys()).issubset(permitidas):
-        return "hero_layout contiene claves no permitidas"
-    if layout.get("texto_posicion") is not None and layout["texto_posicion"] not in ("centro", "arriba-izq", "abajo-izq"):
-        return "texto_posicion debe ser centro, arriba-izq o abajo-izq"
-    for clave in ("mostrar_logo", "mostrar_redes", "mostrar_boton"):
-        if layout.get(clave) is not None and not isinstance(layout[clave], bool):
-            return f"{clave} debe ser booleano"
-    # Mini-canva (Fase 2): elementos posicionados libremente. El body manda
-    # el array completo (estado final tras cada gesto del editor).
-    # Coordenadas en % del hero (0-100). Hay DOS sets: 'elementos' (el
-    # canva de escritorio) y 'elementos_movil' (vista teléfono, opcional;
-    # ausente = hereda el de escritorio escalado).
-    for clave_set in ("elementos", "elementos_movil"):
-        if clave_set not in layout:
-            continue
-        elementos = layout[clave_set]
-        if not isinstance(elementos, list) or len(elementos) > 30:
-            return f"{clave_set} debe ser una lista de hasta 30 elementos"
-        claves_elem = {"id", "tipo", "x", "y", "w", "texto", "fuente", "tamano", "color", "peso", "align", "red",
-                       "radio", "accion", "estilo", "color_texto"}
-        tipos_elem = ("texto", "redes", "boton", "logo", "red")
-        redes_validas = ("instagram", "facebook", "tiktok", "whatsapp")
-        vistos: set = set()
-        for el in elementos:
-            if not isinstance(el, dict) or not set(el.keys()).issubset(claves_elem):
-                return f"{clave_set} contiene campos no permitidos"
-            if el.get("tipo") not in tipos_elem:
-                return "tipo debe ser texto, logo, redes, red o boton"
-            if el.get("tipo") == "red" and el.get("red") not in redes_validas:
-                return "red debe ser instagram, facebook, tiktok o whatsapp"
-            try:
-                x = float(el["x"]); y = float(el["y"])
-            except (TypeError, KeyError, ValueError):
-                return "cada elemento necesita x e y numéricos"
-            if not (0 <= x <= 100 and 0 <= y <= 100):
-                return "x e y deben estar entre 0 y 100"
-            if el.get("w") is not None:
-                w = float(el["w"])
-                if not (2 <= w <= 100):
-                    return "w debe estar entre 2 y 100"
-            if el.get("tamano") is not None:
-                t = float(el["tamano"])
-                if not (8 <= t <= 320):
-                    return "tamano debe estar entre 8 y 320"
-            if el.get("texto") is not None:
-                if not isinstance(el["texto"], str) or len(el["texto"]) > 300:
-                    return "texto demasiado largo"
-            if el.get("fuente") is not None and el["fuente"] not in FUENTES_CATALOGO:
-                return "Fuente del elemento no reconocida"
-            if el.get("color") is not None:
-                err = _validar_color_texto(el["color"], "color del elemento")
-                if err:
-                    return err
-            if el.get("color_texto") is not None:
-                err = _validar_color_texto(el["color_texto"], "color_texto del elemento")
-                if err:
-                    return err
-            # Solo boton (migración 049): redondeo, función, estilo y color del texto
-            if el.get("radio") is not None:
-                try:
-                    r = float(el["radio"])
-                except (TypeError, ValueError):
-                    return "radio debe ser numérico"
-                if not (0 <= r <= 999):
-                    return "radio debe estar entre 0 y 999 (999 = píldora)"
-            if el.get("accion") is not None and el["accion"] not in ("catalogo", "maps"):
-                return "accion debe ser catalogo o maps"
-            if el.get("estilo") is not None and el["estilo"] not in ("solido", "outline"):
-                return "estilo debe ser solido o outline"
-            if el.get("peso") is not None:
-                if not (isinstance(el["peso"], str) and str(el["peso"]) in ("400", "600", "700", "800")):
-                    return "peso debe ser 400, 600, 700 u 800"
-            if el.get("align") is not None:
-                if el["align"] not in ("left", "center", "right"):
-                    return "align debe ser left, center o right"
-            eid = el.get("id")
-            if eid in vistos:
-                return "ids de elementos duplicados"
-            if eid is not None:
-                vistos.add(eid)
-    return None
 
 
 def actualizar_config(campos: dict, tenant_id: str) -> dict:
@@ -549,11 +421,22 @@ def obtener_catalogo_publico(slug: str) -> dict:
     )
     mapa_orden = {fila["nombre"]: fila["orden"] for fila in ordenes}
 
-    # 5. Datos de contacto del negocio (migración 043): solo columnas públicas
-    #    escritas voluntariamente por el tenant. Se normalizan (trim) y se
-    #    devuelven como strings vacíos cuando no existe; el footer del catálogo
-    #    renderiza únicamente lo que venga lleno.
-    contacto = {
+    # 5. Contacto y config pública: helpers compartidos con el snapshot del
+    #    Modo Local (database/catalogo_publicado.py).
+    return {
+        "config": _config_publica(cfg),
+        "productos": productos,
+        "orden_categorias": mapa_orden,
+        "contacto": _contacto_publico(cfg),
+    }
+
+
+def _contacto_publico(cfg: dict) -> dict:
+    """Datos de contacto del negocio (migración 043): solo columnas públicas
+    escritas voluntariamente por el tenant. Se normalizan (trim) y se devuelven
+    como strings vacíos cuando no existen; el footer del catálogo renderiza
+    únicamente lo que venga lleno. Compartido por el path vivo y el snapshot."""
+    return {
         "telefono": (cfg.get("telefono") or "").strip(),
         "correo": (cfg.get("correo") or "").strip(),
         "instagram": (cfg.get("instagram") or "").strip(),
@@ -563,86 +446,22 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "maps": (cfg.get("maps") or "").strip(),
     }
 
+
+def _config_publica(cfg: dict) -> dict:
+    """Config pública del catálogo a partir de la fila de catalogo_config.
+
+    Fuente ÚNICA de las claves de config: la usan el path vivo y el snapshot
+    del Modo Local. Así una clave nueva entra sola a los dos caminos (y la
+    whitelist de database/catalogo_esquema.py la acepta sin tocar nada más).
+    """
     return {
-        "config": {
-            "tema": cfg["tema"],
-            "template": cfg["template"],
-            "titulo": cfg["titulo"],
-            "subtitulo": cfg.get("subtitulo", ""),
-            "fuente": cfg.get("fuente") or "serif",
-            "mostrar_precios": cfg["mostrar_precios"],
-            # El stock se muestra por defecto: null/true → true
-            "mostrar_stock": cfg["mostrar_stock"] is not False,
-            "mostrar_categorias": cfg["mostrar_categorias"],
-            "agrupar_por_categoria": cfg.get("agrupar_por_categoria"),
-            "columnas_movil": cfg.get("columnas_movil") or 2,
-            "permitir_descarga": bool(cfg.get("permitir_descarga")),
-            "ocultar_agotados": bool(cfg.get("ocultar_agotados")),
-            "banner_url": cfg.get("banner_url") or "",
-            "banner_url_movil": cfg.get("banner_url_movil") or "",
-            "hero_estilo": cfg.get("hero_estilo") or "gradiente",
-            "banner_texto_color": cfg.get("banner_texto_color") or "#ffffff",
-            "banner_mostrar_texto": cfg.get("banner_mostrar_texto") is not False,
-            "banner_mostrar_logo": cfg.get("banner_mostrar_logo") is not False,
-            "banner_mostrar_redes": cfg.get("banner_mostrar_redes") is not False,
-            "anuncio_texto": cfg.get("anuncio_texto") or "",
-            "relacion_imagen": cfg.get("relacion_imagen") or "1:1",
-            "logo": cfg.get("logo") or "",
-            # Fondo del catálogo con imagen (migración 045): '' = usa el tema
-            "fondo_url": cfg.get("fondo_url") or "",
-            "fondo_modo": cfg.get("fondo_modo") if cfg.get("fondo_modo") in ("cover", "repeat") else "cover",
-            "fondo_opacidad": int(cfg["fondo_opacidad"]) if cfg.get("fondo_opacidad") is not None else 100,
-            "fondo_color": cfg.get("fondo_color") or "",
-            # Modo Hero de la portada (migración 047)
-            "hero_url": cfg.get("hero_url") or "",
-            "hero_url_movil": cfg.get("hero_url_movil") or "",
-            "hero_color": cfg.get("hero_color") or "",
-            "hero_opacidad": int(cfg["hero_opacidad"]) if cfg.get("hero_opacidad") is not None else 40,
-            # Layout personalizable del hero (migración 049): dict parcial;
-            # vacío = defaults (texto centro, logo y botón visibles, sin redes)
-            "hero_layout": cfg.get("hero_layout") or {},
-            # Canasta de compras (migración 083): el público solo la ve si el
-            # tenant la activó; el destino decide el checkout (whatsapp/instagram)
-            "canasta_activada": bool(cfg.get("canasta_activada")),
-            "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
-            # Apertura del pedido (mig 084): '' = el frontend usa su saludo default
-            "canasta_mensaje": cfg.get("canasta_mensaje") or "",
-        },
-        "productos": productos,
-        "orden_categorias": mapa_orden,
-        "contacto": contacto,
-    }
-
-
-def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
-    """
-    Arma la respuesta pública desde el snapshot del Modo Local (mismas formas
-    que el path vivo de arriba). La fila '__config__' trae SOLO los overrides
-    del tenant local (titulo, logo ya en Cloudinary, subtitulo, contacto,
-    orden_categorias…); el resto sale de catalogo_config (valores default) —
-    los productos llegan ya en el orden guardado (columna `orden`).
-    """
-    fila_config = next((f for f in snapshot if f["clave"] == "__config__"), None)
-    extra = (fila_config or {}).get("data") or {}
-
-    productos = []
-    for fila in snapshot:
-        if fila["clave"] == "__config__":
-            continue
-        p = dict(fila["data"])
-        p.setdefault("variaciones", [])
-        p.setdefault("precios", [])
-        p.setdefault("imagenes", [])
-        productos.append(p)
-
-    # Config: defaults del path vivo + overrides publicados por el tenant.
-    config = {
         "tema": cfg["tema"],
         "template": cfg["template"],
         "titulo": cfg["titulo"],
         "subtitulo": cfg.get("subtitulo", ""),
         "fuente": cfg.get("fuente") or "serif",
         "mostrar_precios": cfg["mostrar_precios"],
+        # El stock se muestra por defecto: null/true → true
         "mostrar_stock": cfg["mostrar_stock"] is not False,
         "mostrar_categorias": cfg["mostrar_categorias"],
         "agrupar_por_categoria": cfg.get("agrupar_por_categoria"),
@@ -659,38 +478,72 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         "anuncio_texto": cfg.get("anuncio_texto") or "",
         "relacion_imagen": cfg.get("relacion_imagen") or "1:1",
         "logo": cfg.get("logo") or "",
+        # Fondo del catálogo con imagen (migración 045): '' = usa el tema
         "fondo_url": cfg.get("fondo_url") or "",
         "fondo_modo": cfg.get("fondo_modo") if cfg.get("fondo_modo") in ("cover", "repeat") else "cover",
         "fondo_opacidad": int(cfg["fondo_opacidad"]) if cfg.get("fondo_opacidad") is not None else 100,
         "fondo_color": cfg.get("fondo_color") or "",
+        # Modo Hero de la portada (migración 047)
         "hero_url": cfg.get("hero_url") or "",
         "hero_url_movil": cfg.get("hero_url_movil") or "",
         "hero_color": cfg.get("hero_color") or "",
         "hero_opacidad": int(cfg["hero_opacidad"]) if cfg.get("hero_opacidad") is not None else 40,
+        # Layout personalizable del hero (migración 049): dict parcial;
+        # vacío = defaults (texto centro, logo y botón visibles, sin redes)
         "hero_layout": cfg.get("hero_layout") or {},
-        # Canasta de compras (migración 083): mismas reglas que el path vivo
+        # Canasta de compras (migración 083): el público solo la ve si el
+        # tenant la activó; el destino decide el checkout (whatsapp/instagram)
         "canasta_activada": bool(cfg.get("canasta_activada")),
         "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
+        # Apertura del pedido (mig 084): '' = el frontend usa su saludo default
         "canasta_mensaje": cfg.get("canasta_mensaje") or "",
     }
-    for k, v in extra.items():
-        if k not in ("contacto", "orden_categorias", "publicado_en", "slug"):
-            config[k] = v
 
-    contacto_cfg = {
-        "telefono": (cfg.get("telefono") or "").strip(),
-        "correo": (cfg.get("correo") or "").strip(),
-        "instagram": (cfg.get("instagram") or "").strip(),
-        "facebook": (cfg.get("facebook") or "").strip(),
-        "tiktok": (cfg.get("tiktok") or "").strip(),
-        "sitio_web": (cfg.get("sitio_web") or "").strip(),
-        "maps": (cfg.get("maps") or "").strip(),
-    }
-    contacto = {**contacto_cfg, **(extra.get("contacto") or {})}
+
+def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
+    """
+    Arma la respuesta pública desde el snapshot del Modo Local (mismas formas
+    que el path vivo de arriba). La fila '__config__' trae SOLO los overrides
+    del tenant local (titulo, logo ya en Cloudinary, subtitulo, contacto,
+    orden_categorias…); el resto sale de catalogo_config (valores default) —
+    los productos llegan ya en el orden guardado (columna `orden`).
+
+    El snapshot llega normalizado por database/catalogo_esquema.py; el filtro
+    `if k in config` es la segunda barrera: ni una fila vieja sin normalizar
+    puede meter claves nuevas en la config pública.
+    """
+    fila_config = next((f for f in snapshot if f["clave"] == "__config__"), None)
+    extra = dict((fila_config or {}).get("data") or {})
+    # contacto y orden_categorias viajan en la fila de config, pero NO son
+    # claves de config: se extraen antes del overlay.
+    contacto_snap = extra.pop("contacto", None)
+    orden_snap = extra.pop("orden_categorias", None)
+    if not isinstance(contacto_snap, dict):
+        contacto_snap = {}
+    if not isinstance(orden_snap, dict):
+        orden_snap = {}
+
+    productos = []
+    for fila in snapshot:
+        if fila["clave"] == "__config__":
+            continue
+        p = dict(fila["data"])
+        p.setdefault("variaciones", [])
+        p.setdefault("precios", [])
+        p.setdefault("imagenes", [])
+        productos.append(p)
+
+    # Config: defaults del path vivo + overrides publicados por el tenant.
+    # Solo se copian claves que YA existen en la config pública: aunque llegue
+    # una fila sin normalizar, nada ajeno entra a la respuesta.
+    config = _config_publica(cfg)
+    for k, v in extra.items():
+        if k in config:
+            config[k] = v
 
     return {
         "config": config,
         "productos": productos,
-        "orden_categorias": extra.get("orden_categorias") or {},
-        "contacto": contacto,
+        "orden_categorias": orden_snap,
+        "contacto": {**_contacto_publico(cfg), **contacto_snap},
     }

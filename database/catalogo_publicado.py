@@ -18,11 +18,32 @@ import cloudinary
 
 from database.conexion import execute, query
 from database.catalogo import _asegurar_config
+from database.catalogo_esquema import (
+    ErrorFila,
+    MAX_BYTES_DELTA,
+    MAX_BYTES_FILA,
+    MAX_FILAS_DELTA,
+    MAX_FILAS_TENANT,
+    MAX_LARGO_CLAVE,
+    MAX_LARGO_HASH,
+    normalizar_fila_publicada,
+    validar_fila_delta,
+)
+from database.licencias import ErrorLicencia
 
 
 # Tamaño máximo de foto para el catálogo (mismo límite de seguridad que
 # subir_foto: el frontend local comprime a ~80 KB antes de subir).
 MAX_FOTO_KB = 1024
+
+
+def _bytes_json(valor) -> int:
+    """Tamaño real de la fila al serializarla (es lo que pesa en la DB)."""
+    return len(json.dumps(valor, ensure_ascii=False).encode("utf-8"))
+
+
+def _error(status: int, mensaje: str) -> dict:
+    return {"ok": False, "status": status, "mensaje": mensaje}
 
 
 def aplicar_delta(tenant_id: str, filas: list) -> dict:
@@ -33,34 +54,129 @@ def aplicar_delta(tenant_id: str, filas: list) -> dict:
 
     Cada fila: {"clave": str, "hash": str, "data": dict|None, "orden": int}.
 
+    El delta se VALIDA ENTERO antes de escribir (catalogo_esquema): un campo
+    conocido inválido devuelve 422 y no deja el catálogo a medias; las claves
+    desconocidas se omiten (se registran en el log) para no bloquear el publish
+    cuando el frontend añade un campo nuevo.
+
     En el primer publish asegura catalogo_config y deja activo=TRUE: sin eso
     GET /p/{slug} respondería 404 aunque el snapshot exista (la respuesta
     pública exige activo=true).
     """
     if not isinstance(filas, list):
-        return {"ok": False, "status": 422, "mensaje": "Se esperaba una lista de filas."}
+        return _error(422, "Se esperaba una lista de filas.")
+    if len(filas) > MAX_FILAS_DELTA:
+        return _error(
+            413,
+            f"El publish trae {len(filas)} filas y el máximo por envío es "
+            f"{MAX_FILAS_DELTA}. Publica por partes.",
+        )
 
-    aplicadas = 0
-    eliminadas = 0
-    for fila in filas:
-        clave = (fila.get("clave") or "").strip()
-        if not clave:
-            return {"ok": False, "status": 422, "mensaje": "Fila sin clave."}
+    # ── Fase 1: validar y normalizar sin tocar la DB ──
+    cambios: list[tuple[str, str, dict, int]] = []
+    borrados: list[str] = []
+    total_bytes = 0
+    omitidas = 0
+
+    for indice, fila in enumerate(filas, start=1):
+        if not isinstance(fila, dict):
+            return _error(422, f"La fila {indice} no es un objeto.")
+
+        clave = fila.get("clave")
+        if not isinstance(clave, str) or not clave.strip():
+            return _error(422, f"La fila {indice} no trae clave.")
+        clave = clave.strip()
+        if len(clave) > MAX_LARGO_CLAVE:
+            return _error(
+                422,
+                f"La clave '{clave[:40]}…' supera {MAX_LARGO_CLAVE} caracteres.",
+            )
+        if any(ord(c) < 32 for c in clave):
+            return _error(422, f"La clave de la fila {indice} tiene caracteres inválidos.")
+
+        hash_nuevo = fila.get("hash")
+        if hash_nuevo is None:
+            hash_nuevo = ""
+        if not isinstance(hash_nuevo, str) or len(hash_nuevo) > MAX_LARGO_HASH:
+            return _error(422, f"Hash inválido en '{clave}'.")
 
         data = fila.get("data")
         if data is None:
-            execute(
-                "DELETE FROM catalogo_publicado WHERE tenant_id = %s AND clave = %s",
-                (tenant_id, clave),
-            )
-            eliminadas += 1
+            borrados.append(clave)
             continue
 
         if not isinstance(data, dict):
-            return {"ok": False, "status": 422, "mensaje": f"Data inválida en '{clave}'."}
+            return _error(422, f"Data inválida en '{clave}'.")
 
-        hash_nuevo = str(fila.get("hash") or "")
-        orden = int(fila.get("orden") or 0)
+        try:
+            limpio, descartes = validar_fila_delta(clave, data)
+        except ErrorFila as e:
+            return _error(422, f"'{clave}': {e}")
+
+        bytes_fila = _bytes_json(limpio)
+        if bytes_fila > MAX_BYTES_FILA:
+            return _error(
+                413,
+                f"'{clave}' pesa {bytes_fila // 1024} KB y el máximo por fila es "
+                f"{MAX_BYTES_FILA // 1024} KB. Revisa descripciones y fotos sin subir.",
+            )
+        total_bytes += bytes_fila
+
+        if descartes:
+            omitidas += len(descartes)
+            # Traza para diagnosticar drift con el publicador local. Es un
+            # publish puntual, no un request caliente: no hace ruido.
+            detalle = ", ".join(sorted(descartes)[:12])
+            print(f"Catálogo publicado ({tenant_id}) '{clave}': omitido {detalle}")
+
+        try:
+            orden = int(fila.get("orden") or 0)
+        except (TypeError, ValueError):
+            orden = 0
+        orden = max(-100_000, min(100_000, orden))
+        cambios.append((clave, hash_nuevo, limpio, orden))
+
+    if total_bytes > MAX_BYTES_DELTA:
+        return _error(
+            413,
+            f"El publish pesa {total_bytes // (1024 * 1024)} MB y el máximo es "
+            f"{MAX_BYTES_DELTA // (1024 * 1024)} MB. Publica por partes.",
+        )
+
+    # Tope de filas del catálogo: solo se consulta si hay altas, para no pagar
+    # un COUNT en cada publish incremental.
+    if cambios:
+        total_actual = query(
+            "SELECT COUNT(*) AS n FROM catalogo_publicado WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+        existentes = int((total_actual[0].get("n") if total_actual else 0) or 0)
+        if existentes + len(cambios) > MAX_FILAS_TENANT:
+            actuales = {
+                f["clave"]
+                for f in query(
+                    "SELECT clave FROM catalogo_publicado WHERE tenant_id = %s",
+                    (tenant_id,),
+                )
+            }
+            altas = [clave for clave, *_ in cambios if clave not in actuales]
+            if existentes + len(altas) > MAX_FILAS_TENANT:
+                return _error(
+                    413,
+                    f"El catálogo supera el máximo de {MAX_FILAS_TENANT} productos.",
+                )
+
+    # ── Fase 2: escribir el delta ya validado ──
+    aplicadas = 0
+    eliminadas = 0
+    for clave in borrados:
+        execute(
+            "DELETE FROM catalogo_publicado WHERE tenant_id = %s AND clave = %s",
+            (tenant_id, clave),
+        )
+        eliminadas += 1
+
+    for clave, hash_nuevo, limpio, orden in cambios:
         execute(
             """
             INSERT INTO catalogo_publicado (tenant_id, clave, hash, data, orden)
@@ -71,7 +187,7 @@ def aplicar_delta(tenant_id: str, filas: list) -> dict:
                    orden = EXCLUDED.orden,
                    publicado_en = now()
             """,
-            (tenant_id, clave, hash_nuevo, json.dumps(data), orden),
+            (tenant_id, clave, hash_nuevo, json.dumps(limpio), orden),
         )
         aplicadas += 1
 
@@ -88,17 +204,37 @@ def aplicar_delta(tenant_id: str, filas: list) -> dict:
     if filas_cfg:
         slug = filas_cfg[0].get("slug")
 
-    return {"ok": True, "aplicadas": aplicadas, "eliminadas": eliminadas, "slug": slug}
+    return {
+        "ok": True,
+        "aplicadas": aplicadas,
+        "eliminadas": eliminadas,
+        "omitidas": omitidas,
+        "slug": slug,
+    }
 
 
 def obtener_snapshot_publico(tenant_id: str) -> list:
     """Filas del snapshot del tenant (o [] si nunca publicó): la consume
-    obtener_catalogo_publico para servir el catálogo dibujando desde datos."""
-    return query(
+    obtener_catalogo_publico para servir el catálogo dibujando desde datos.
+
+    Se normalizan al leer (tolerante): una fila vieja con campos inválidos o
+    desconocidos sigue sirviendo lo que sí es válido, en vez de romper la
+    página pública entera.
+    """
+    filas = query(
         "SELECT clave, hash, data, orden, publicado_en "
-        "FROM catalogo_publicado WHERE tenant_id = %s ORDER BY orden ASC, clave ASC",
-        (tenant_id,),
+        "FROM catalogo_publicado WHERE tenant_id = %s ORDER BY orden ASC, clave ASC "
+        "LIMIT %s",
+        (tenant_id, MAX_FILAS_TENANT),
     )
+    snapshot = []
+    for fila in filas:
+        data = normalizar_fila_publicada(fila["clave"], fila.get("data"))
+        if data is None:
+            continue
+        snapshot.append({**fila, "data": data})
+    return snapshot
+
 
 
 def subir_foto_catalogo(tenant_id: str, contents: bytes, nombre: str = "") -> dict:
