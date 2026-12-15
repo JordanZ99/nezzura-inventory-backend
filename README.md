@@ -73,6 +73,13 @@ la estructura de una tabla leyendo SQL, consulta `contracts/README.md` y el
 Principios: borrador -> confirmar, cuota de escrituras por sesion, HITL obligatorio y
 permisos por rol. No se agregan tools ni permisos fuera del plan acordado con el dueño.
 
+OAuth 2.1 (migracion 090): ademas de `X-API-Key`, el MCP acepta
+`Authorization: Bearer <access_token>` para clientes como ChatGPT/Claude
+(`/.well-known/oauth-authorization-server`, `/oauth/authorize`, `/oauth/token`,
+`/oauth/register`, `/oauth/revoke`). El consentimiento vive en el frontend
+(`/oauth/consent`). En produccion conviene definir `BACKEND_PUBLIC_URL` (URL
+publica https del backend) y `FRONTEND_URL`; si faltan se derivan del request.
+
 ## Pruebas
 
 `tests/e2e/test_mcp_end_to_end.py` prueba el conector de punta a punta contra un

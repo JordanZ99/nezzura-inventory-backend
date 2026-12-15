@@ -16,7 +16,7 @@ from psycopg2.errors import UndefinedTable
 from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
 from dependencies import get_tenant_id
-from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes
+from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth
 from muse.server import app_mcp, servidor
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -152,6 +152,7 @@ app.include_router(catalogo_publicado.router)
 app.include_router(sync.router)
 app.include_router(almacenamiento.router)
 app.include_router(mcp_conexion.router)
+app.include_router(oauth.router)
 
 @app.get("/")
 def root():

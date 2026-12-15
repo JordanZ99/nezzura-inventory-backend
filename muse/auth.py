@@ -11,12 +11,14 @@
 # queries de database/mcp_catalogo.py lo inyectan en el WHERE.
 # ==============================================================================
 
+import os
 from contextvars import ContextVar
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from database.mcp_claves import validar_clave
+from database.oauth_mcp import validar_token_oauth
 
 # Contexto del request actual. Los tools son síncronos y corren en threadpool:
 # anyio copia los contextvars al saltar de async → thread, así que los valores
@@ -81,22 +83,42 @@ class AutenticacionAPIKey:
             for clave, valor in scope.get("headers", [])
         }
         clave_api = headers.get("x-api-key", "")
+        authorization = headers.get("authorization", "")
 
         # Solo los POST (llamadas reales) gastan cuota del rate limit;
         # GET (stream SSE) y DELETE (cerrar sesión) se validan sin contar.
         contar = scope.get("method") == "POST"
-        tenant_id, nivel, clave_id, error, ver_costos, roles = await run_in_threadpool(
-            validar_clave, clave_api, contar
-        )
+        if authorization.lower().startswith("bearer "):
+            token_oauth = authorization.split(" ", 1)[1].strip()
+            tenant_id, nivel, clave_id, error, ver_costos, roles = await run_in_threadpool(
+                validar_token_oauth, token_oauth, contar
+            )
+        else:
+            tenant_id, nivel, clave_id, error, ver_costos, roles = await run_in_threadpool(
+                validar_clave, clave_api, contar
+            )
 
         if error is not None:
             mensajes = {
-                401: ("Clave API inválida o revocada. Genera una nueva en "
-                      "Ajustes → Negocio → Conectar mi IA."),
+                401: ("No autorizado: usa OAuth (Bearer) o una clave API válida. "
+                      "Genera una clave en Ajustes → Negocio → Conectar mi IA."),
                 429: "Límite diario de llamadas alcanzado para esta clave.",
             }
+            extra_headers = {}
+            if error == 401:
+                # Descubrimiento OAuth para clientes MCP (ChatGPT/Claude): ante
+                # un 401 deben encontrar la metadata del recurso protegido.
+                base = (os.getenv("BACKEND_PUBLIC_URL") or os.getenv("PUBLIC_BACKEND_URL") or "").strip().rstrip("/")
+                if not base:
+                    proto = headers.get("x-forwarded-proto") or scope.get("scheme") or "https"
+                    host = headers.get("x-forwarded-host") or headers.get("host") or ""
+                    base = f"{proto}://{host}"
+                metadata = f"{base}/.well-known/oauth-protected-resource"
+                extra_headers["WWW-Authenticate"] = f'Bearer resource_metadata="{metadata}"'
             respuesta = JSONResponse(
-                {"error": mensajes.get(error, "No autorizado")}, status_code=error
+                {"error": mensajes.get(error, "No autorizado")},
+                status_code=error,
+                headers=extra_headers,
             )
             await respuesta(scope, receive, send)
             return

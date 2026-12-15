@@ -17,8 +17,9 @@ class CrearClaveMcp(BaseModel):
         default=None,
         description=(
             "ROLES funcionales de la clave (081): la UNIÓN de sus tools es lo "
-            "que el agente ve. Valores: publicador, analista, disenador, "
-            "inventario. Lista vacía u omitida = publicador."
+            "que el agente ve. Valores (ver muse/roles.py): publicador, analista, "
+            "disenador, inventario, cajero, mesero, compras. Lista vacía u "
+            "omitida = publicador."
         ),
     )
 

@@ -2101,6 +2101,184 @@ async def prueba_p1_restaurante():
     claves_db.cambiar_ver_costos(id_key, TENANT_A, False)
 
 
+async def prueba_oauth():
+    """OAuth 2.1: descubrimiento, registro dinámico, PKCE, token/refresh,
+    Authorization: Bearer en /mcp, introspección, revocación y que la API key
+    siga intacta."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+    from database import oauth_mcp
+
+    print("\n-- OAuth 2.1 para MCP --")
+
+    # 1. Metadata de recurso protegido y del servidor de autorización
+    r = httpx.get(f"{BASE}/.well-known/oauth-protected-resource")
+    meta_res = r.json()
+    verificar("OAuth: protected-resource metadata apunta a /mcp",
+              r.status_code == 200 and meta_res.get("resource") == f"{BASE}/mcp"
+              and BASE in (meta_res.get("authorization_servers") or []),
+              json.dumps(meta_res))
+    r = httpx.get(f"{BASE}/.well-known/oauth-authorization-server")
+    meta_srv = r.json()
+    verificar("OAuth: authorization-server metadata completa",
+              r.status_code == 200
+              and meta_srv.get("authorization_endpoint") == f"{BASE}/oauth/authorize"
+              and meta_srv.get("token_endpoint") == f"{BASE}/oauth/token"
+              and meta_srv.get("registration_endpoint") == f"{BASE}/oauth/register"
+              and "S256" in (meta_srv.get("code_challenge_methods_supported") or []),
+              json.dumps(meta_srv))
+
+    # 2. /mcp sin auth → 401 con WWW-Authenticate de descubrimiento
+    init_body = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": {"name": "oauth-test", "version": "1"}}}
+    r = httpx.post(f"{BASE}/mcp", json=init_body)
+    www = r.headers.get("www-authenticate", "")
+    verificar("OAuth: 401 de /mcp incluye resource_metadata",
+              r.status_code == 401 and "resource_metadata" in www
+              and "oauth-protected-resource" in www, f"{r.status_code} {www}")
+
+    # 3. Registro dinámico de cliente (ChatGPT/Claude usan DCR)
+    redirect_uri = "https://chatgpt.com/connector_platform_oauth_redirect"
+    r = httpx.post(f"{BASE}/oauth/register", json={
+        "client_name": "ChatGPT OAuth Test",
+        "redirect_uris": [redirect_uri],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "scope": "mcp",
+    })
+    cli = r.json()
+    client_id = cli.get("client_id", "")
+    verificar("OAuth: registro dinámico devuelve client_id",
+              r.status_code == 201 and bool(client_id), json.dumps(cli))
+
+    # 4. /oauth/authorize redirige al consentimiento del frontend
+    import base64
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).rstrip(b"=").decode("ascii")
+    r = httpx.get(
+        f"{BASE}/oauth/authorize",
+        params={
+            "response_type": "code", "client_id": client_id,
+            "redirect_uri": redirect_uri, "scope": "mcp",
+            "state": "st-123", "code_challenge": challenge,
+            "code_challenge_method": "S256", "resource": f"{BASE}/mcp",
+        },
+        follow_redirects=False,
+    )
+    loc = r.headers.get("location", "")
+    verificar("OAuth: /authorize redirige al consentimiento del frontend",
+              r.status_code == 302 and "/oauth/consent" in loc
+              and f"client_id={client_id}" in loc, f"{r.status_code} {loc}")
+
+    # 5. El frontend aprobaría con JWT; aquí simulamos la parte ya autorizada
+    # creando el code directamente con el tenant de prueba.
+    creado = oauth_mcp.crear_codigo_autorizacion(
+        tenant_id=TENANT_A, client_id=client_id, redirect_uri=redirect_uri,
+        scope="mcp", code_challenge=challenge, code_challenge_method="S256",
+        resource=f"{BASE}/mcp", roles=["mesero"],
+    )
+    code = creado.get("code", "")
+    verificar("OAuth: code de autorización creado con clave sintética",
+              bool(code) and bool(creado.get("clave_id")), json.dumps(creado))
+    claves_visibles = claves_db.listar_claves(TENANT_A)
+    verificar("OAuth: la clave sintética NO se mezcla con las claves API",
+              all(not str(c.get("key_prefix") or "").startswith("oauth:") for c in claves_visibles),
+              json.dumps(claves_visibles, default=str)[:300])
+
+    # 6. Canje de code + PKCE por access/refresh token
+    r = httpx.post(f"{BASE}/oauth/token", data={
+        "grant_type": "authorization_code", "code": code,
+        "redirect_uri": redirect_uri, "client_id": client_id,
+        "code_verifier": verifier, "resource": f"{BASE}/mcp",
+    })
+    tok = r.json()
+    access = tok.get("access_token", "")
+    refresh = tok.get("refresh_token", "")
+    verificar("OAuth: /token emite access + refresh Bearer",
+              r.status_code == 200 and access and refresh
+              and tok.get("token_type") == "Bearer" and tok.get("expires_in", 0) > 0,
+              json.dumps(tok)[:300])
+
+    # 7. Code reutilizado → invalid_grant
+    r = httpx.post(f"{BASE}/oauth/token", data={
+        "grant_type": "authorization_code", "code": code,
+        "redirect_uri": redirect_uri, "client_id": client_id,
+        "code_verifier": verifier,
+    })
+    verificar("OAuth: code de un solo uso", r.status_code == 400
+              and r.json().get("error") == "invalid_grant", json.dumps(r.json()))
+
+    # 8. Access token funciona en /mcp (rol mesero)
+    cliente_oauth = httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {access}"}, timeout=30)
+    async with streamable_http_client(
+        f"{BASE}/mcp", http_client=cliente_oauth
+    ) as (leer, escribir):
+        async with ClientSession(leer, escribir) as s:
+            await s.initialize()
+            nombres = {t.name for t in (await s.list_tools()).tools}
+            verificar("OAuth: Bearer abre /mcp con las tools del rol elegido",
+                      "listar_mesas" in nombres and "confirmar_comanda" in nombres
+                      and "confirmar_producto" not in nombres, str(nombres))
+
+    # 9. Refresh rota el token y el anterior ya no sirve
+    r = httpx.post(f"{BASE}/oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": refresh,
+        "client_id": client_id,
+    })
+    tok2 = r.json()
+    verificar("OAuth: refresh emite nuevos tokens",
+              r.status_code == 200 and tok2.get("access_token")
+              and tok2.get("refresh_token") != refresh, json.dumps(tok2)[:250])
+    r = httpx.post(f"{BASE}/oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": refresh,
+        "client_id": client_id,
+    })
+    verificar("OAuth: refresh anterior queda rotado/invalidado",
+              r.status_code == 400 and r.json().get("error") == "invalid_grant",
+              json.dumps(r.json()))
+
+    # 10. Introspección activa
+    r = httpx.post(f"{BASE}/oauth/introspect", data={"token": tok2["access_token"]})
+    verificar("OAuth: introspección activa",
+              r.status_code == 200 and r.json().get("active") is True
+              and r.json().get("client_id") == client_id, json.dumps(r.json()))
+
+    # 11. Conexión listada para el gestor y revocable
+    conexiones = oauth_mcp.listar_conexiones(TENANT_A)
+    con = next((c for c in conexiones if c["client_id"] == client_id), None)
+    verificar("OAuth: conexión visible en el gestor con rol mesero",
+              bool(con) and con.get("client_name") == "ChatGPT OAuth Test"
+              and con.get("roles") == ["mesero"], json.dumps(conexiones, default=str)[:300])
+    if con:
+        oauth_mcp.revocar_conexion(TENANT_A, con["id"])
+    r = httpx.post(f"{BASE}/mcp", json=init_body,
+                   headers={"Authorization": f"Bearer {tok2['access_token']}"})
+    verificar("OAuth: tras revocar, el Bearer queda rechazado (401)",
+              r.status_code == 401 and "resource_metadata" in r.headers.get("www-authenticate", ""),
+              f"{r.status_code} {r.headers.get('www-authenticate')}")
+
+    # 12. /oauth/revoke funciona sobre un token suelto
+    creado2 = oauth_mcp.crear_codigo_autorizacion(
+        TENANT_A, client_id, redirect_uri, "mcp", challenge, "S256",
+        f"{BASE}/mcp", ["publicador"],
+    )
+    r = httpx.post(f"{BASE}/oauth/token", data={
+        "grant_type": "authorization_code", "code": creado2["code"],
+        "redirect_uri": redirect_uri, "client_id": client_id,
+        "code_verifier": verifier,
+    })
+    access2 = r.json().get("access_token", "")
+    httpx.post(f"{BASE}/oauth/revoke", data={"token": access2})
+    r = httpx.post(f"{BASE}/oauth/introspect", data={"token": access2})
+    verificar("OAuth: /oauth/revoke desactiva el access token",
+              r.status_code == 200 and r.json().get("active") is False, json.dumps(r.json()))
+
+
 def prueba_http():
     print("\n-- HTTP plano --")
     r = httpx.get(f"{BASE}/")
@@ -2134,6 +2312,7 @@ async def main():
     await prueba_variaciones()
     await prueba_p0_agente_gerente()
     await prueba_p1_restaurante()
+    await prueba_oauth()
 
     print("\n" + "=" * 60)
     if FALLOS:

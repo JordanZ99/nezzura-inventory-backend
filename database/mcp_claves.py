@@ -84,7 +84,8 @@ def crear_clave(tenant_id: str, nombre: str | None, roles=None) -> dict:
 
     activas = query(
         "SELECT COUNT(*) AS c FROM mcp_api_keys "
-        "WHERE tenant_id = %s AND revocada_en IS NULL",
+        "WHERE tenant_id = %s AND revocada_en IS NULL "
+        "AND key_prefix NOT LIKE 'oauth:%%'",
         (tenant_id,),
     )[0]["c"]
     if activas >= MAX_CLAVES_POR_TENANT:
@@ -118,7 +119,7 @@ def listar_claves(tenant_id: str) -> list[dict]:
                   llamadas_hoy, dia_uso, escrituras_hoy, dia_escrituras,
                   limite_llamadas_diarias, limite_escrituras_diarias, ver_costos
            FROM mcp_api_keys
-           WHERE tenant_id = %s
+           WHERE tenant_id = %s AND key_prefix NOT LIKE 'oauth:%%'
            ORDER BY creada_en DESC""",
         (tenant_id,),
     )

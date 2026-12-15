@@ -117,6 +117,25 @@ def eliminar_clave(clave_id: int, tenant_id: str = Depends(get_tenant_id)):
 # clave sin reconfigurar roles/límites ni rehacer el conector en el agente
 # (Cursor/Claude solo hay que volver a pegar la clave nueva).
 
+# ── Conexiones OAuth (ChatGPT, Claude y clientes con OAuth 2.1) ─────────────
+
+@router.get("/oauth/conexiones")
+def listar_conexiones_oauth(tenant_id: str = Depends(get_tenant_id)):
+    """Conexiones OAuth vigentes del tenant (cliente, roles, último uso)."""
+    from database import oauth_mcp
+    return {"conexiones": oauth_mcp.listar_conexiones(tenant_id)}
+
+
+@router.delete("/oauth/conexiones/{conexion_id}")
+def revocar_conexion_oauth(conexion_id: int, tenant_id: str = Depends(get_tenant_id)):
+    """Desconecta una conexión OAuth (revoca tokens y elimina la clave
+    sintética asociada)."""
+    from database import oauth_mcp
+    if not oauth_mcp.revocar_conexion(tenant_id, conexion_id):
+        raise HTTPException(status_code=404, detail="Conexión no encontrada")
+    return {"ok": True}
+
+
 @router.post("/claves/{clave_id}/probar")
 def probar_clave(clave_id: int, tenant_id: str = Depends(get_tenant_id)):
     """
