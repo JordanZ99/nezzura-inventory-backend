@@ -10,6 +10,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from schemas.comun import Dinero
+
 # Estado del COBRO del plan: cobrando (hay cuota activa), gratis (de momento
 # no se le cobra nada) o pausado (acuerdo congelado).
 EstadoCobroPlan = Literal["cobrando", "gratis", "pausado"]
@@ -20,7 +22,7 @@ class PlanNuevo(BaseModel):
     cliente_id     : str = Field(..., min_length=1)
     plan           : str = Field(..., min_length=1, description="Nombre libre: 'local', 'plus', 'básico'...")
     estado_cobro   : EstadoCobroPlan = "cobrando"
-    monto_acordado : Optional[float] = Field(None, ge=0, description="Informativo; NULL = sin monto")
+    monto_acordado : Optional[Dinero] = Field(None, description="Informativo; NULL = sin monto")
     otorgado       : Optional[date] = None
     notas          : Optional[str] = None
 
@@ -30,6 +32,6 @@ class PlanActualizar(BaseModel):
     cliente_id     : Optional[str] = None
     plan           : Optional[str] = Field(None, min_length=1)
     estado_cobro   : Optional[EstadoCobroPlan] = None
-    monto_acordado : Optional[float] = Field(None, ge=0)
+    monto_acordado : Optional[Dinero] = None
     otorgado       : Optional[date] = None
     notas          : Optional[str] = None

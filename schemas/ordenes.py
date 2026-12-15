@@ -11,6 +11,8 @@ from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
+from schemas.comun import Dinero
+
 TipoOrden = Literal["reparacion", "instalacion", "consultoria", "mantenimiento", "otro"]
 EstadoOrden = Literal["recibido", "en_proceso", "esperando", "listo", "entregado", "cancelado"]
 
@@ -25,7 +27,7 @@ class OrdenNueva(BaseModel):
     solucion          : Optional[str] = Field(None, description="Lo que encontraste/hiciste (tu versión)")
     estado            : EstadoOrden = "recibido"
     fecha_recibido    : Optional[date] = None
-    precio            : Optional[float] = Field(None, ge=0, description="Informativo hasta cobrarse")
+    precio            : Optional[Dinero] = Field(None, description="Informativo hasta cobrarse")
     notas             : Optional[str] = None
 
 
@@ -44,7 +46,7 @@ class OrdenActualizar(BaseModel):
     estado            : Optional[EstadoOrden] = None
     fecha_recibido    : Optional[date] = None
     fecha_entregado   : Optional[Union[date, Literal[""]]] = None
-    precio            : Optional[float] = Field(None, ge=0)
+    precio            : Optional[Dinero] = Field(None)
     cobro_id          : Optional[str] = None
     cuota_id          : Optional[str] = None
     notas             : Optional[str] = None
