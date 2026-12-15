@@ -51,7 +51,7 @@ La API queda disponible en `http://127.0.0.1:8000` con la documentacion de endpo
 ## Base de datos y migraciones
 
 - El esquema inicial lo crea `inicializar_db` (database/conexion.py) al arrancar la aplicacion.
-- Cambios incrementales del esquema se registran como archivos numerados en `migrations/` (por ejemplo `032_ordenes_de_venta.sql`). Se agrupan por dominio: inventario, ventas, mesas, clientes, puntos, catalogo, terminales/turnos, MCP. La ultima migracion es la `082`.
+- Cambios incrementales del esquema se registran como archivos numerados en `migrations/` (por ejemplo `032_ordenes_de_venta.sql`). Se agrupan por dominio: inventario, ventas, mesas, clientes, puntos, catalogo, terminales/turnos, MCP. La ultima es la de mayor numero en `migrations/`.
 
 ## Contratos de entidades
 
@@ -68,10 +68,10 @@ la estructura de una tabla leyendo SQL, consulta `contracts/README.md` y el
 - `muse/roles.py` — roles funcionales y briefs de comportamiento.
 - `muse/auth.py` — autenticacion por API key.
 - `database/mcp_*.py` — logica de las tools.
-- Migraciones `080_promesas.sql`, `081_mcp_roles.sql` y `082_mcp_estilos_foto.sql`.
+- Migraciones del conector: `080_promesas.sql` en adelante.
 
 Principios: borrador -> confirmar, cuota de escrituras por sesion, HITL obligatorio y
-permisos por rol. No se agregan tools ni permisos nuevos sin pedirlo.
+permisos por rol. No se agregan tools ni permisos fuera del plan acordado con el dueño.
 
 ## Pruebas
 
@@ -88,7 +88,7 @@ database/          Acceso a datos por dominio (productos, lotes, ventas, mesas, 
 routers/           Endpoints por modulo (inventario, ventas, turnos, stats, mesas, clientes, catalogo_gestion, publico, mcp_conexion, etc.)
 schemas/           Modelos Pydantic de entrada/salida
 muse/              Conector MCP: server.py (tools), roles.py (roles y briefs), auth.py
-migrations/        SQL numerado de cambios incrementales (hoy 082)
+migrations/        SQL numerado de cambios incrementales (siguiente numero libre)
 contracts/         Contratos de entidades (.contract.json) — fuente de verdad de campos
 docs/historico/    Registros de fases ya cerradas (no son estado actual)
 tests/e2e/         Suite end-to-end del conector MCP

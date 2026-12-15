@@ -13,8 +13,8 @@
 #     'agente_ia': el Historial del gestor muestra qué hizo el agente.
 #   - validar_datos_producto SÍ acepta visible_en_catalogo (lo usa la
 #     importación masiva: un insumo de restaurante NO debe salir al catálogo
-#     público). La etiqueta sigue fuera: el agente crea el producto o platillo;
-#     lo fino se ajusta desde el gestor.
+#     público). La etiqueta sigue fuera del alcance del agente: el agente crea
+#     el producto o platillo y la etiqueta queda pendiente de configurar aparte.
 # ==============================================================================
 
 from database import mcp_borradores
@@ -115,7 +115,8 @@ def _resolver_materiales_receta(
         if len(filas) > 1:
             return [], (
                 f"Hay más de un producto llamado '{material}'. Usa un nombre "
-                "distinto o renombra el ingrediente en el gestor."
+                "distinto o renombra el ingrediente con proponer_edicion "
+                "(tipo 'producto', campo 'nombre')."
             )
         fila = filas[0]
         if (fila.get("tipo_producto") or "stock") != "stock":
@@ -407,7 +408,8 @@ def confirmar(tenant_id: str, datos: dict) -> dict:
 #              categorías y VARIACIONES (precio/nombre de las existentes y
 #              creación de nuevas con su stock inicial). NUNCA imagen (binario)
 #              ni recetas: la receta se edita con proponer_receta. Las
-#              variaciones no se BORRAN por el agente (pueden tener ventas).
+#              variaciones no se BORRAN todavía (destruyen sus lotes; se
+#              añadirá un flujo con borrador + aviso de stock + confirmación).
 #   venta    → fecha, cantidad, precio. Los totales y el stock se recalculan
 #              en el server (actualizar_venta ya maneja PEPS y compuestos).
 #   gasto    → monto, categoría, descripción.
@@ -711,8 +713,8 @@ def _proponer_edicion_producto(
         )}
     if "costo" in cambios and not con_costos:
         return {"error": (
-            "Editar el costo requiere que el dueño te dé permiso de ver "
-            "costos (switch 'ver costos' de esta clave en el gestor)."
+            "Editar el costo requiere el permiso 'ver costos': pídele al "
+            "dueño que lo active en esta clave."
         )}
 
     # Variaciones: un producto con tamaños/presentaciones tiene un precio y un
@@ -879,7 +881,10 @@ def _proponer_edicion_venta(tenant_id: str, venta_id: int, cambios: dict) -> dic
             if resueltos_cant is None:
                 return {"error": "La cantidad debe ser un número."}
             if resueltos_cant <= 0:
-                return {"error": "La cantidad debe ser mayor a 0 (para anular una venta usa el gestor)."}
+                return {"error": (
+                    "La cantidad debe ser mayor a 0. La anulación de una venta "
+                    "completa todavía no está disponible desde el conector."
+                )}
         else:
             resueltos_cant = cantidad
         if "precio_real" in cambios:
@@ -1041,7 +1046,7 @@ def _aplicar_variaciones(tenant_id: str, datos: dict) -> dict:
                 "creadas": [],
                 "errores": [
                     "ya no existe la variación " + ", ".join(f"'{n}'" for n in faltantes)
-                    + " (pudo borrarse en el gestor). Vuelve a proponer la edición."
+                    + " (pudo borrarla otra sesión). Vuelve a proponer la edición."
                 ],
             }
 

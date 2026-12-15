@@ -388,7 +388,7 @@ def proponer_venta(tenant_id: str, clave_id: int, items, pago=None, fecha=None, 
             return {
                 "error": (
                     f"'{nombre_real}' es {tipo}: el conector no vende servicios. "
-                    "Regístralo en el gestor o como venta libre con su motivo."
+                    "Regístralo como venta libre con su motivo."
                 )
             }
         if (prod.get("estado") or "Activo") != "Activo":

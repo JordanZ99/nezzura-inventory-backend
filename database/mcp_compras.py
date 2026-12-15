@@ -130,11 +130,11 @@ def proponer_entrada(
             "error": (
                 f"'{nombre_real}' es {prod.get('tipo_producto')}: no recibe "
                 "entradas de inventario (el servicio no tiene stock y el "
-                "compuesto se reponen por sus materiales desde el gestor)."
+                "compuesto se repone por sus ingredientes: restockea cada material)."
             )
         }
     if (prod.get("estado") or "Activo") != "Activo":
-        return {"error": f"'{nombre_real}' está inactivo: actívalo en el gestor antes de restockear."}
+        return {"error": f"'{nombre_real}' está inactivo: reactívalo antes de restockear."}
 
     # ── 2: cantidad (float permitido: hay productos fraccionables) ──
     try:
@@ -325,7 +325,7 @@ def confirmar_entrada(tenant_id: str, datos: dict) -> dict:
     if (prod.get("tipo_producto") or "stock") != "stock":
         return {"error": f"'{nombre_real}' ya no es un producto de stock: vuelve a proponer."}
     if (prod.get("estado") or "Activo") != "Activo":
-        return {"error": f"'{nombre_real}' está inactivo: actívalo en el gestor antes de restockear."}
+        return {"error": f"'{nombre_real}' está inactivo: reactívalo antes de restockear."}
 
     resultado = agregar_lote(
         producto=nombre_real,

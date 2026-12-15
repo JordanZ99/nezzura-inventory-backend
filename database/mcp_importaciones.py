@@ -504,7 +504,7 @@ def _resolver_renglon(
             "error",
             error=(
                 f"Hay más de un producto que coincide con '{nombre}'. "
-                "Renombra uno en el gestor o usa un nombre distinto en la fila."
+                "Renombra uno con proponer_edicion o usa un nombre distinto en la fila."
             ),
             resultado={"accion_efectiva": accion},
         )
@@ -548,7 +548,8 @@ def _resolver_renglon(
                 "error",
                 error=(
                     "Una importación no crea variaciones: deja 'variacion' "
-                    "vacío para el alta y agrega las tallas desde el gestor."
+                    "vacío para el alta y agrégalas después con proponer_edicion "
+                    "(variaciones_nuevas)."
                 ),
                 categoria=categoria,
                 visible_en_catalogo=visible,
@@ -718,7 +719,7 @@ def _resolver_renglon(
             "error",
             tipo=prod["tipo"],
             producto_id=prod["id"],
-            error=f"'{prod['nombre']}' está inactivo: actívalo en el gestor antes de tocarlo.",
+            error=f"'{prod['nombre']}' está inactivo: actívalo con proponer_edicion (estado 'Activo') antes de tocarlo.",
             resultado={"accion_efectiva": accion_efectiva},
         )
 
@@ -1242,13 +1243,13 @@ def _aplicar_crear(tenant_id: str, r: dict, nombres_ocupados: set) -> dict:
     resultado = r.get("resultado") or {}
     # `unidad` (‘kg’, ‘lt’…) es el sufijo de precio del producto: si la lista
     # trae la unidad, el producto nace vendiéndose por kilo/litro. La `etiqueta`
-    # NO se aplica al alta (mcp_escritura no la acepta a propósito: lo fino se
-    # ajusta en el gestor); se avisa para que el dueño sepa dónde quedó.
+    # NO se aplica al alta (mcp_escritura no la acepta a propósito: es un dato
+    # fino fuera del alcance del agente); se avisa para que el dueño lo sepa.
     avisos = list(resultado.get("avisos") or [])
     if _texto(r.get("etiqueta")):
         avisos.append(
             f"La etiqueta «{_texto(r.get('etiqueta'))}» no se aplica al crear el "
-            "producto: ajústala en el gestor si hace falta."
+            "producto: queda pendiente de configurar aparte."
         )
     if avisos:
         resultado["avisos"] = avisos

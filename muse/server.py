@@ -940,8 +940,8 @@ def proponer_edicion(
     - VARIACIONES: si tiene tallas, NO envíes 'precio_venta' (cambia el de todos
       los lotes); edita con 'variaciones': [{nombre, precio}] (renombrar:
       nuevo_nombre) y crea con 'variaciones_nuevas': [{nombre, precio,
-      stock_inicial, costo}] (crea su lote). Borrar no se permite: hazlo en el
-      gestor.
+      stock_inicial, costo}] (crea su lote). Borrar una variación todavía no
+      está disponible por chat: destruye sus lotes de stock.
     - tipo 'venta' (id): fecha ('2026-11-12 15:30'), cantidad (>0) y precio_real;
       totales y stock se recalculan.
     - tipo 'gasto' (id): monto, categoria, descripcion.

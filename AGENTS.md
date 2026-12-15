@@ -17,7 +17,7 @@ schemas/            Modelos Pydantic (validación de entrada/salida)
 routers/            Solo HTTP: rutas, parámetros y Depends()
 database/           SQL con psycopg2 y lógica de negocio (sin ORM)
 muse/               Conector MCP: server.py (tools), roles.py (roles/briefs), auth.py
-migrations/         SQL incremental numerado (hoy 085); lo ejecuta conexion.py
+migrations/         SQL incremental numerado (siguiente número libre); lo ejecuta conexion.py
 contracts/          Fuente de verdad de campos por entidad (.contract.json)
 docs/historico/     Registros de fases ya cerradas (no son estado actual)
 tests/e2e/          Suite end-to-end del conector MCP
@@ -71,4 +71,4 @@ En español, detallados, directamente en `main`:
 - El precio de venta de una variación sale de `producto_variaciones.precio`; editar ese precio
   no reescribe el `Precio_Venta` de los lotes.
 - El conector MCP mantiene el patrón **borrador → confirmar** con cuota de escrituras y HITL.
-  No agregues tools ni permisos nuevos sin pedirlo.
+  No agregues tools ni permisos **fuera del plan acordado con el dueño**.

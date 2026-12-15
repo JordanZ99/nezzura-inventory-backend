@@ -153,8 +153,8 @@ ROLES = {
             "proponer_edicion con 'variaciones': [{nombre, precio}] y, para "
             "una presentación nueva, 'variaciones_nuevas': [{nombre, precio, "
             "stock_inicial, costo}]. Los nombres de las variaciones salen de "
-            "buscar_productos o stock_actual. Borrar variaciones no se puede "
-            "por chat: se hace en el gestor. "
+            "buscar_productos o stock_actual. Borrar una variación todavía no "
+            "está disponible por chat: destruye sus lotes de stock. "
             "Cuando el dueño escriba un comando de foto o pida quitar el "
             "fondo/retocarla: llama estilos_foto, usa el prompt del preset "
             "tal cual y adjunta el resultado con adjuntar_imagen. Cada cambio "
@@ -242,7 +242,8 @@ ROLES = {
             "sistema rechaza la entrada si falta o si el nombre no existe, y "
             "el stock entra al lote de esa talla. Solo productos físicos "
             "existentes: si el producto no existe, créalo con "
-            "proponer_producto primero."
+            "proponer_producto primero (si tu clave incluye ese permiso); si "
+            "no, avísale al dueño."
         ),
     },
 }
