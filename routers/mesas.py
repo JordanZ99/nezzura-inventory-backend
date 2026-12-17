@@ -16,7 +16,7 @@ from schemas.mesas import (
 from database.mesas import (
     listar_mesas, crear_mesa, actualizar_mesa, eliminar_mesa, reordenar_mesas,
     agregar_items_mesa, editar_item_mesa, quitar_item_mesa,
-    pedir_cuenta, regresar_a_ocupada, cancelar_orden_mesa,
+    pedir_cuenta, regresar_a_ocupada, cancelar_orden_mesa, enviar_a_cocina,
 )
 
 router = APIRouter(prefix="/mesas", tags=["Mesas"])
@@ -61,7 +61,18 @@ def eliminar(mesa_id: str, tenant_id: str = Depends(get_tenant_id)):
 @router.post("/{mesa_id}/items")
 def agregar_items(mesa_id: str, data: AgregarItemsMesa, tenant_id: str = Depends(get_tenant_id)):
     """Agrega renglones a la orden; mesa Libre → Ocupada (orden abierta)."""
-    return _resultado(agregar_items_mesa(mesa_id, tenant_id, [it.dict() for it in data.items]))
+    return _resultado(agregar_items_mesa(
+        mesa_id, tenant_id, [it.dict() for it in data.items], data.mesero_nombre,
+    ))
+
+
+@router.post("/{mesa_id}/enviar-cocina")
+def enviar_cocina(mesa_id: str, tenant_id: str = Depends(get_tenant_id)):
+    """
+    Marca los renglones pendientes como enviados y los devuelve para imprimir
+    la comanda de cocina (migración 091). Solo manda lo nuevo de cada round.
+    """
+    return _resultado(enviar_a_cocina(mesa_id, tenant_id))
 
 
 @router.patch("/{mesa_id}/items/{item_id}")

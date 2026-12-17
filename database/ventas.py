@@ -1980,7 +1980,7 @@ def _liberar_mesa(conn, mesa_id: str, tenant_id: str) -> None:
             (mesa_id, tenant_id)
         )
         cur.execute(
-            "UPDATE mesas SET estado = 'Libre', abierta_en = NULL "
+            "UPDATE mesas SET estado = 'Libre', abierta_en = NULL, mesero_nombre = NULL "
             "WHERE id = %s::uuid AND tenant_id = %s",
             (mesa_id, tenant_id)
         )

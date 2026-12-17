@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Contrato de Empleados del modo restaurante (migración 091): cuentas humanas del POS con PIN y rol sobre la tablet ya autenticada con el JWT del negocio. Generado desde backend/schemas/empleados.py y backend/database/empleados.py.",
+  "reglas_global": {
+    "descripcion": "El JWT del negocio sigue siendo la credencial de la tablet; el empleado entra ENCIMA con su PIN (modelo device code + employee passcode). El rol es gating operativo del POS; no es una frontera de seguridad del servidor.",
+    "tenant_id": { "type": "string", "format": "uuid", "nota": "Nunca se envía — sale del JWT de Supabase en el backend." },
+    "pin": { "type": "string", "nota": "Solo viaja en la entrada. Se guarda hasheado con PBKDF2-SHA256 (120,000 iteraciones, sal aleatoria) y nunca se devuelve en ningún GET/POST/PATCH." },
+    "roles": { "enum": ["mesero", "gerente"], "descripcion": "mesero: comandas/mesas/cobro. gerente: además Cocina, cancelaciones y gestión de empleados." }
+  },
+  "endpoints": {
+    "GET /empleados/": "Lista empleados del tenant ordenados por activo DESC, nombre ASC. Sin pin_hash.",
+    "POST /empleados/": "Crea empleado con PIN de 4-6 dígitos. Nombre único por tenant (sin distinguir mayúsculas).",
+    "POST /empleados/verificar": "Login del empleado: { empleado_id, pin }. Siempre responde 200: ok=false + mensaje si PIN incorrecto, empleado inactivo o no encontrado.",
+    "PATCH /empleados/{id}": "Edita nombre, PIN (opcional; vacío conserva el actual), rol o activo.",
+    "DELETE /empleados/{id}": "Elimina empleado. Para ocultarlo sin borrar historial usar PATCH activo=false."
+  },
+  "entities": {
+    "Empleado": {
+      "description": "Una persona de la nómina del restaurante. Tabla: empleados.",
+      "tabla_sql": "empleados",
+      "campos_lectura": {
+        "id": { "type": "string", "format": "uuid" },
+        "tenant_id": { "type": "string", "format": "uuid" },
+        "nombre": { "type": "string", "description": "Nombre visible en el login y en mesas.mesero_nombre (snapshot al comandar)." },
+        "rol": { "type": "string", "enum": ["mesero", "gerente"] },
+        "activo": { "type": "boolean", "description": "false = no aparece en la pantalla de PIN de la tablet." },
+        "creado_en": { "type": "string", "format": "date-time" }
+      },
+      "campos_escritura_POST": {
+        "nombre": { "type": "string", "required": true, "minLength": 1, "maxLength": 60 },
+        "pin": { "type": "string", "required": true, "pattern": "^[0-9]{4,6}$" },
+        "rol": { "type": "string", "enum": ["mesero", "gerente"], "default": "mesero" }
+      },
+      "campos_escritura_PATCH": {
+        "nombre": { "type": "string", "minLength": 1 },
+        "pin": { "type": "string", "pattern": "^[0-9]{4,6}$", "description": "Opcional; vacío o ausente = conservar el PIN actual." },
+        "rol": { "type": "string", "enum": ["mesero", "gerente"] },
+        "activo": { "type": "boolean" }
+      }
+    }
+  }
+}

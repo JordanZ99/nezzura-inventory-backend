@@ -23,6 +23,7 @@ def listar_mesas(tenant_id: str) -> list[dict]:
     filas = query(
         """
         SELECT m.id, m.nombre, m.capacidad, m.orden, m.estado, m.abierta_en, m.creada_en,
+               m.mesero_nombre,
                COUNT(i.id)                                        AS num_items,
                COALESCE(SUM(i.cantidad * i.precio_unitario), 0)   AS total
         FROM mesas m
@@ -41,7 +42,7 @@ def listar_mesas(tenant_id: str) -> list[dict]:
         m["items"] = []
     items = query(
         "SELECT id, mesa_id, producto, descripcion, categoria, variacion, cantidad, "
-        "       precio_unitario, costo, notas, creado_en "
+        "       precio_unitario, costo, notas, enviado_en, creado_en "
         "FROM mesa_items WHERE tenant_id = %s "
         "ORDER BY creado_en ASC, id ASC",
         (tenant_id,)
@@ -212,11 +213,16 @@ def _validar_item(cur, tenant_id: str, it: dict) -> str | None:
     return None
 
 
-def agregar_items_mesa(mesa_id: str, tenant_id: str, items: list[dict]) -> dict:
+def agregar_items_mesa(mesa_id: str, tenant_id: str, items: list[dict],
+                       mesero_nombre: str | None = None) -> dict:
     """
     Agrega renglones a la orden abierta de la mesa. Si la mesa está Libre, se
     considera ABIERTA la orden: pasa a Ocupada con su instante (abierta_en).
     Todos los renglones se validan ANTES de insertar (todo-o-nada).
+
+    `mesero_nombre` (migración 091) se guarda como snapshot de quién abrió la
+    orden: solo se escribe si la mesa aún no tiene mesero asignado, para que un
+    segundo mesero que agrega un postre no "robe" la autoría de la mesa.
     """
     if not items:
         return {"ok": False, "tipo": "validacion", "mensaje": "No hay artículos que agregar"}
@@ -225,7 +231,8 @@ def agregar_items_mesa(mesa_id: str, tenant_id: str, items: list[dict]) -> dict:
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
-                "SELECT id, estado FROM mesas WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
+                "SELECT id, estado, mesero_nombre FROM mesas "
+                "WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
                 (mesa_id, tenant_id)
             )
             mesa = cur.fetchone()
@@ -249,6 +256,15 @@ def agregar_items_mesa(mesa_id: str, tenant_id: str, items: list[dict]) -> dict:
                 conn.rollback()
                 return {"ok": False, "tipo": "validacion",
                         "mensaje": "La mesa está en cuenta. Regrésala a Ocupada para seguir agregando."}
+
+            # Autoría de la orden: se fija con el primer mesero que comanda.
+            mesero = (mesero_nombre or "").strip()
+            if mesero and not (mesa.get("mesero_nombre") or "").strip():
+                cur.execute(
+                    "UPDATE mesas SET mesero_nombre = %s "
+                    "WHERE id = %s::uuid AND tenant_id = %s",
+                    (mesero[:80], mesa_id, tenant_id)
+                )
 
             for it in items:
                 cur.execute(
@@ -337,7 +353,7 @@ def quitar_item_mesa(mesa_id: str, item_id: str, tenant_id: str) -> dict:
             cur.execute("SELECT COUNT(*) AS c FROM mesa_items WHERE mesa_id = %s::uuid AND tenant_id = %s", (mesa_id, tenant_id))
             if int(cur.fetchone()["c"]) == 0:
                 cur.execute(
-                    "UPDATE mesas SET estado = 'Libre', abierta_en = NULL "
+                    "UPDATE mesas SET estado = 'Libre', abierta_en = NULL, mesero_nombre = NULL "
                     "WHERE id = %s::uuid AND tenant_id = %s",
                     (mesa_id, tenant_id)
                 )
@@ -422,7 +438,8 @@ def cancelar_orden_mesa(mesa_id: str, tenant_id: str) -> dict:
             cur.execute("DELETE FROM mesa_items WHERE mesa_id = %s::uuid AND tenant_id = %s", (mesa_id, tenant_id))
             cancelados = cur.rowcount
             cur.execute(
-                "UPDATE mesas SET estado = 'Libre', abierta_en = NULL WHERE id = %s::uuid AND tenant_id = %s",
+                "UPDATE mesas SET estado = 'Libre', abierta_en = NULL, mesero_nombre = NULL "
+                "WHERE id = %s::uuid AND tenant_id = %s",
                 (mesa_id, tenant_id)
             )
         conn.commit()
@@ -430,5 +447,54 @@ def cancelar_orden_mesa(mesa_id: str, tenant_id: str) -> dict:
     except Exception as e:
         conn.rollback()
         return {"ok": False, "mensaje": f"Error al cancelar la orden: {str(e)}"}
+    finally:
+        release_conn(conn)
+
+
+def enviar_a_cocina(mesa_id: str, tenant_id: str) -> dict:
+    """
+    Marca como enviados los renglones PENDIENTES de la mesa y los devuelve para
+    imprimir la comanda (migración 091, Fase roles del modo restaurante).
+
+    ── Por qué marcar en el servidor y no solo imprimir ──
+    El cocinero trabaja del papel: cada vez que el mesero manda un round nuevo,
+    la comanda debe traer SOLO lo que falta cocinar. Si el frontend imprimiera
+    todo, un segundo round reimprimiría platillos ya preparados ("double cook").
+    La marca `enviado_en` vive en la base para que dos tablets no manden dos
+    veces el mismo renglón.
+
+    Devuelve `enviados` con los campos que necesita el ticket (producto,
+    variación, cantidad, notas). Una mesa sin pendientes responde ok=true con
+    la lista vacía: el frontend simplemente no imprime nada.
+    """
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT id, estado FROM mesas WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
+                (mesa_id, tenant_id)
+            )
+            mesa = cur.fetchone()
+            if not mesa:
+                conn.rollback()
+                return {"ok": False, "mensaje": "Mesa no encontrada"}
+            if mesa["estado"] == "Libre":
+                conn.rollback()
+                return {"ok": False, "tipo": "validacion",
+                        "mensaje": "La mesa no tiene una orden abierta"}
+
+            cur.execute(
+                "UPDATE mesa_items SET enviado_en = now() "
+                "WHERE mesa_id = %s::uuid AND tenant_id = %s AND enviado_en IS NULL "
+                "RETURNING id, mesa_id, producto, descripcion, categoria, variacion, "
+                "          cantidad, precio_unitario, costo, notas, enviado_en, creado_en",
+                (mesa_id, tenant_id)
+            )
+            enviados = [dict(f) for f in cur.fetchall()]
+        conn.commit()
+        return {"ok": True, "mesa_id": mesa_id, "enviados": enviados}
+    except Exception as e:
+        conn.rollback()
+        return {"ok": False, "mensaje": f"Error al enviar a cocina: {str(e)}"}
     finally:
         release_conn(conn)

@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Contrato de Mesas del preset restaurante (migraciones 037 y 091): orden abierta por mesa, comanda de cocina y snapshot del mesero. Generado desde backend/schemas/mesas.py y backend/database/mesas.py.",
+  "reglas_global": {
+    "descripcion": "La orden abierta es IMPLÍCITA: mesa Ocupada/Cuenta ⇒ tiene renglones en mesa_items. Al cobrar, cobrar_carrito convierte esos renglones en una orden normal en la misma transacción y libera la mesa (limpia abierta_en y mesero_nombre).",
+    "tenant_id": { "type": "string", "format": "uuid", "nota": "Nunca se envía — sale del JWT de Supabase en el backend." },
+    "comanda_cocina": "enviado_en marca qué renglones ya se imprimieron en cocina. POST /mesas/{id}/enviar-cocina solo toma los pendientes (enviado_en IS NULL) y los devuelve para imprimir; nunca reenvía lo ya cocinado. La cocina no tiene sesión ni pantalla: trabaja del papel."
+  },
+  "endpoints": {
+    "GET /mesas/": "Todas las mesas del tenant con items anidados y agregados (num_items, total), incluido mesero_nombre.",
+    "POST /mesas/": "Crea mesa (nombre único por tenant).",
+    "PATCH /mesas/{id}": "Actualiza nombre/capacidad.",
+    "DELETE /mesas/{id}": "Elimina solo si la mesa está Libre.",
+    "PATCH /mesas/reordenar": "Guarda el orden de la parrilla (drag & drop).",
+    "POST /mesas/{id}/items": "Agrega renglones; si la mesa está Libre pasa a Ocupada. Acepta mesero_nombre: solo se guarda si la mesa aún no tiene mesero asignado.",
+    "PATCH /mesas/{id}/items/{itemId}": "Edita cantidad, precio_unitario o notas de un renglón.",
+    "DELETE /mesas/{id}/items/{itemId}": "Quita un renglón; si era el último, libera la mesa.",
+    "POST /mesas/{id}/cuenta": "Pasa Ocupada → Cuenta (pidió la cuenta).",
+    "POST /mesas/{id}/regresar": "Pasa Cuenta → Ocupada.",
+    "POST /mesas/{id}/cancelar": "Cancela la orden abierta sin cobrar y libera la mesa.",
+    "POST /mesas/{id}/enviar-cocina": "Marca enviado_en=now() en los renglones pendientes y devuelve { ok, mesa_id, enviados } para imprimir la comanda. Si no hay pendientes, enviados=[] (el frontend no imprime nada)."
+  },
+  "entities": {
+    "Mesa": {
+      "description": "Una mesa física del restaurante. Tabla: mesas.",
+      "tabla_sql": "mesas",
+      "campos_lectura": {
+        "id": { "type": "string", "format": "uuid" },
+        "tenant_id": { "type": "string", "format": "uuid" },
+        "nombre": { "type": "string" },
+        "capacidad": { "type": ["integer", "null"], "minimum": 1 },
+        "orden": { "type": "integer" },
+        "estado": { "type": "string", "enum": ["Libre", "Ocupada", "Cuenta"] },
+        "abierta_en": { "type": ["string", "null"], "format": "date-time", "description": "Inicio de la orden; null si Libre." },
+        "mesero_nombre": { "type": ["string", "null"], "description": "Snapshot de quién abrió/comandó la mesa (migración 091). Etiqueta de trazabilidad/ticket; se limpia al liberar la mesa. No es control de permisos." },
+        "creada_en": { "type": "string", "format": "date-time" },
+        "num_items": { "type": "number", "description": "Derivado: COUNT de mesa_items." },
+        "total": { "type": "number", "description": "Derivado: SUM(cantidad * precio_unitario) de mesa_items." },
+        "items": { "type": "array", "items": { "$ref": "#/entities/ItemMesa" } }
+      },
+      "campos_escritura_POST": {
+        "nombre": { "type": "string", "required": true, "minLength": 1 },
+        "capacidad": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "campos_escritura_PATCH": {
+        "nombre": { "type": "string", "minLength": 1 },
+        "capacidad": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "ItemMesa": {
+      "description": "Renglón de la orden abierta (pre-cobro). Tabla: mesa_items.",
+      "tabla_sql": "mesa_items",
+      "campos_lectura": {
+        "id": { "type": "string", "format": "uuid" },
+        "mesa_id": { "type": "string", "format": "uuid" },
+        "producto": { "type": "string" },
+        "descripcion": { "type": ["string", "null"], "description": "Texto libre de venta libre." },
+        "categoria": { "type": ["string", "null"], "description": "Categoría del tenant (migración 060; solo venta libre)." },
+        "variacion": { "type": ["string", "null"] },
+        "cantidad": { "type": "number", "exclusiveMinimum": 0 },
+        "precio_unitario": { "type": "number", "minimum": 0 },
+        "costo": { "type": ["number", "null"], "minimum": 0, "description": "Solo venta libre; null = PEPS al cobrar." },
+        "notas": { "type": ["string", "null"], "description": "Instrucciones para cocina/barra (sin cebolla, término medio...)." },
+        "enviado_en": { "type": ["string", "null"], "format": "date-time", "description": "Instante en que se imprimió en cocina (migración 091); null = pendiente de enviar." },
+        "creado_en": { "type": "string", "format": "date-time" }
+      },
+      "campos_escritura_POST": {
+        "producto": { "type": "string", "required": true },
+        "cantidad": { "type": "number", "required": true, "exclusiveMinimum": 0 },
+        "precio_unitario": { "type": "number", "required": true, "minimum": 0 },
+        "descripcion": { "type": ["string", "null"] },
+        "variacion": { "type": ["string", "null"] },
+        "costo": { "type": ["number", "null"], "minimum": 0 },
+        "categoria": { "type": ["string", "null"] },
+        "notas": { "type": ["string", "null"] }
+      },
+      "campos_escritura_POST_request": {
+        "mesero_nombre": { "type": ["string", "null"], "description": "Nivel raíz del body de POST /mesas/{id}/items. Snapshot de quién comanda; solo se escribe si la mesa no tiene mesero_nombre." }
+      },
+      "campos_escritura_PATCH": {
+        "cantidad": { "type": "number", "exclusiveMinimum": 0 },
+        "precio_unitario": { "type": "number", "minimum": 0 },
+        "notas": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

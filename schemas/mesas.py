@@ -42,6 +42,9 @@ class ItemMesa(BaseModel):
 
 class AgregarItemsMesa(BaseModel):
     items: List[ItemMesa]
+    # Snapshot de quién abre/comanda (migración 091). Es una etiqueta para el
+    # ticket de cocina y la trazabilidad; no es un control de permisos.
+    mesero_nombre: Optional[str] = None
 
 
 class ActualizarItemMesa(BaseModel):

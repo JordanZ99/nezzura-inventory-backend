@@ -16,6 +16,8 @@ Cada archivo `.contract.json` documenta exactamente qué campos existen, su tipo
 | [catalogo_terminales_turnos.contract.json](./catalogo_terminales_turnos.contract.json) | Catálogo público, Terminales bancarias y Turnos de caja |
 | [ordenes.contract.json](./ordenes.contract.json) | Órdenes/tickets de venta y su ciclo de vida |
 | [planes_clientes.contract.json](./planes_clientes.contract.json) | Planes de suscripción y clientes del giro 'servicios' |
+| [mesas.contract.json](./mesas.contract.json) | Mesas, comandas de cocina y snapshot del mesero (preset restaurante, migración 091) |
+| [empleados.contract.json](./empleados.contract.json) | Empleados con PIN y rol del POS restaurante (migración 091) |
 
 ---
 
