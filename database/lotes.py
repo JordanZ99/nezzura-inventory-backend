@@ -17,8 +17,8 @@
 # ==============================================================================
 
 import uuid
-from database.conexion import query, execute
-from database.helpers import _q, _e, _obtener_categorias_subquery, _sincronizar_categorias, _resolver_producto_id, ahora_negocio, _parsear_ts
+from database.conexion import query, execute, get_conn, release_conn
+from database.helpers import _q, _e, _obtener_categorias_subquery, _sincronizar_categorias, ahora_negocio, _parsear_ts
 from database.movimientos import registrar_movimiento_inventario
 
 
@@ -244,141 +244,176 @@ def actualizar_lote(id_lote: str, costo: float, precio_venta: float, stock: floa
     variacion: None = conservar la variación actual;
                ''    = desvincular el lote de su variación (pasa a base);
                'Nombre' = reasignar el lote a esa variación del mismo producto.
+
+    Todo corre sobre UNA sola conexión/transacción: el lote, su ajuste en el
+    libro de movimientos y el recálculo de ventas/órdenes se confirman juntos
+    o se revierten juntos. Antes cada paso hacía su propio commit y un error
+    intermedio (timeout, pool agotado) devolvía error al usuario con el
+    precio ya guardado: el reintento no era seguro de interpretar.
     """
-    # 0. Reasignar/desvincular la variación del lote si se indica
-    if variacion is not None:
-        vn = (variacion or "").strip()
-        info = query(
-            "SELECT Producto FROM lotes WHERE ID_Lote=%s AND tenant_id=%s",
-            (id_lote, tenant_id)
-        )
-        if not info:
-            return {"ok": False, "mensaje": "Lote no encontrado"}
-        if vn:
-            pid = _resolver_producto_id(info[0]["producto"], tenant_id)
-            var = query(
-                "SELECT id FROM producto_variaciones WHERE producto_id=%s AND nombre=%s AND tenant_id=%s",
-                (pid, vn, tenant_id)
-            ) if pid else []
-            if not var:
-                return {"ok": False, "mensaje": f"La variación '{vn}' no existe para este producto"}
-            execute(
-                "UPDATE lotes SET variacion_id=%s WHERE ID_Lote=%s AND tenant_id=%s",
-                (var[0]["id"], id_lote, tenant_id)
-            )
-        else:
-            execute(
-                "UPDATE lotes SET variacion_id=NULL WHERE ID_Lote=%s AND tenant_id=%s",
+    conn = get_conn()
+    try:
+        # 0. Reasignar/desvincular la variación del lote si se indica
+        if variacion is not None:
+            vn = (variacion or "").strip()
+            info = _q(conn,
+                "SELECT Producto FROM lotes WHERE ID_Lote=%s AND tenant_id=%s",
                 (id_lote, tenant_id)
             )
+            if not info:
+                conn.rollback()
+                return {"ok": False, "mensaje": "Lote no encontrado"}
+            if vn:
+                pid_row = _q(conn,
+                    "SELECT id FROM productos WHERE Producto=%s AND tenant_id=%s",
+                    (info[0]["producto"], tenant_id)
+                )
+                pid = pid_row[0]["id"] if pid_row else None
+                var = _q(conn,
+                    "SELECT id FROM producto_variaciones WHERE producto_id=%s AND nombre=%s AND tenant_id=%s",
+                    (pid, vn, tenant_id)
+                ) if pid else []
+                if not var:
+                    conn.rollback()
+                    return {"ok": False, "mensaje": f"La variación '{vn}' no existe para este producto"}
+                _e(conn,
+                    "UPDATE lotes SET variacion_id=%s WHERE ID_Lote=%s AND tenant_id=%s",
+                    (var[0]["id"], id_lote, tenant_id)
+                )
+            else:
+                _e(conn,
+                    "UPDATE lotes SET variacion_id=NULL WHERE ID_Lote=%s AND tenant_id=%s",
+                    (id_lote, tenant_id)
+                )
 
-    # 1. Actualizar el lote (etiqueta: COALESCE mantiene la actual si no se envía)
-    # El stock llega como valor ABSOLUTO: el ledger registra el delta (ajuste).
-    viejo_stock = query(
-        "SELECT Producto, Stock_Lote FROM lotes WHERE ID_Lote=%s AND tenant_id=%s",
-        (id_lote, tenant_id)
-    )
-    execute("""
-        UPDATE lotes SET Costo=%s, Precio_Venta=%s, Stock_Lote=%s, etiqueta=COALESCE(%s, etiqueta) WHERE ID_Lote=%s AND tenant_id = %s
-    """, (costo, precio_venta, stock, etiqueta, id_lote, tenant_id))
+        # 1. Actualizar el lote (etiqueta: COALESCE mantiene la actual si no se envía)
+        # El stock llega como valor ABSOLUTO: el ledger registra el delta (ajuste).
+        viejo_stock = _q(conn,
+            "SELECT Producto, Stock_Lote FROM lotes WHERE ID_Lote=%s AND tenant_id=%s",
+            (id_lote, tenant_id)
+        )
+        _e(conn, """
+            UPDATE lotes SET Costo=%s, Precio_Venta=%s, Stock_Lote=%s, etiqueta=COALESCE(%s, etiqueta) WHERE ID_Lote=%s AND tenant_id = %s
+        """, (costo, precio_venta, stock, etiqueta, id_lote, tenant_id))
 
-    if viejo_stock:
-        delta = float(stock) - float(viejo_stock[0]["Stock_Lote"] or 0)
-        if abs(delta) > 1e-9:
-            registrar_movimiento_inventario(
-                tenant_id, viejo_stock[0]["producto"], "ajuste", "ajuste_manual", delta,
-                id_lote=id_lote, conn=None,
-            )
+        if viejo_stock:
+            delta = float(stock) - float(viejo_stock[0]["Stock_Lote"] or 0)
+            if abs(delta) > 1e-9:
+                # Misma conexión: el movimiento debe ver el stock ya actualizado
+                # y confirmarse en la misma transacción que el ajuste.
+                registrar_movimiento_inventario(
+                    tenant_id, viejo_stock[0]["producto"], "ajuste", "ajuste_manual", delta,
+                    id_lote=id_lote, conn=conn,
+                )
 
-    # 2. Recalcular ganancias en ventas asociadas a este lote
-    execute("""
-        UPDATE ventas
-        SET Costo_Unitario = %s,
-            Ganancia_Bruta = (Precio_Real - %s) * Cantidad
-        WHERE ID_Lote = %s AND Estado = 'Activo' AND tenant_id = %s
-    """, (costo, costo, id_lote, tenant_id))
+        # 2. Recalcular ganancias en ventas asociadas a este lote
+        _e(conn, """
+            UPDATE ventas
+            SET Costo_Unitario = %s,
+                Ganancia_Bruta = (Precio_Real - %s) * Cantidad
+            WHERE ID_Lote = %s AND Estado = 'Activo' AND tenant_id = %s
+        """, (costo, costo, id_lote, tenant_id))
 
-    # 3. Las órdenes que contienen esas ventas deben reflejar la nueva ganancia
-    execute("""
-        UPDATE ordenes o
-        SET total = COALESCE(ag.total, 0),
-            ganancia = COALESCE(ag.ganancia, 0),
-            cantidad_items = COALESCE(ag.unidades, 0),
-            estado = CASE WHEN COALESCE(ag.activos, 0) = 0 THEN 'Anulada' ELSE 'Activa' END
-        FROM (
-            SELECT orden_id,
-                   SUM(total_venta) FILTER (WHERE estado != 'Inactivo') AS total,
-                   SUM(ganancia_bruta) FILTER (WHERE estado != 'Inactivo') AS ganancia,
-                   SUM(cantidad) FILTER (WHERE estado != 'Inactivo') AS unidades,
-                   COUNT(*) FILTER (WHERE estado != 'Inactivo') AS activos
-            FROM ventas
-            WHERE ID_Lote = %s AND tenant_id = %s
-            GROUP BY orden_id
-        ) ag
-        WHERE o.id = ag.orden_id AND o.tenant_id = %s
-    """, (id_lote, tenant_id, tenant_id))
+        # 3. Las órdenes que contienen esas ventas deben reflejar la nueva ganancia
+        _e(conn, """
+            UPDATE ordenes o
+            SET total = COALESCE(ag.total, 0),
+                ganancia = COALESCE(ag.ganancia, 0),
+                cantidad_items = COALESCE(ag.unidades, 0),
+                estado = CASE WHEN COALESCE(ag.activos, 0) = 0 THEN 'Anulada' ELSE 'Activa' END
+            FROM (
+                SELECT orden_id,
+                       SUM(total_venta) FILTER (WHERE estado != 'Inactivo') AS total,
+                       SUM(ganancia_bruta) FILTER (WHERE estado != 'Inactivo') AS ganancia,
+                       SUM(cantidad) FILTER (WHERE estado != 'Inactivo') AS unidades,
+                       COUNT(*) FILTER (WHERE estado != 'Inactivo') AS activos
+                FROM ventas
+                WHERE ID_Lote = %s AND tenant_id = %s
+                GROUP BY orden_id
+            ) ag
+            WHERE o.id = ag.orden_id AND o.tenant_id = %s
+        """, (id_lote, tenant_id, tenant_id))
 
-    return {"ok": True, "id_lote": id_lote}
+        conn.commit()
+        return {"ok": True, "id_lote": id_lote}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_conn(conn)
 
 
 def eliminar_lote(id_lote: str, tenant_id: str) -> dict:
     """
     Da de baja un lote específico: lo marca como Inactivo y pone su stock en 0.
     Si es el último lote activo del producto, también da de baja el producto.
-    
+
+    Todo corre en UNA sola conexión/transacción (baja del lote, ajuste en el
+    libro y baja del producto si aplica): un fallo parcial ya no deja el lote
+    inactivo mientras la UI reporta error.
+
     Returns:
         dict con:
         - ok: True si se eliminó correctamente
         - producto: nombre del producto afectado
         - producto_desactivado: True si el producto también fue desactivado
     """
-    # Obtener información del lote antes de desactivarlo
-    info = query(
-        "SELECT Producto, producto_id, Stock_Lote FROM lotes WHERE ID_Lote = %s AND tenant_id = %s",
-        (id_lote, tenant_id)
-    )
-    if not info:
-        return {"ok": False, "mensaje": "Lote no encontrado"}
+    conn = get_conn()
+    try:
+        # Obtener información del lote antes de desactivarlo
+        info = _q(conn,
+            "SELECT Producto, producto_id, Stock_Lote FROM lotes WHERE ID_Lote = %s AND tenant_id = %s",
+            (id_lote, tenant_id)
+        )
+        if not info:
+            conn.rollback()
+            return {"ok": False, "mensaje": "Lote no encontrado"}
 
-    producto = info[0]["producto"]
-    stock_previo = float(info[0]["Stock_Lote"] or 0)
-    producto_id = info[0]["producto_id"]
+        producto = info[0]["producto"]
+        stock_previo = float(info[0]["Stock_Lote"] or 0)
+        producto_id = info[0]["producto_id"]
 
-    # Marcar el lote como Inactivo y stock en 0
-    execute(
-        "UPDATE lotes SET Estado = 'Inactivo', Stock_Lote = 0 WHERE ID_Lote = %s AND tenant_id = %s",
-        (id_lote, tenant_id)
-    )
-
-    # El stock que tenía el lote sale del inventario por la baja
-    if abs(stock_previo) > 1e-9:
-        registrar_movimiento_inventario(
-            tenant_id, producto, "ajuste", "baja_lote", -stock_previo,
-            id_lote=id_lote, conn=None,
+        # Marcar el lote como Inactivo y stock en 0
+        _e(conn,
+            "UPDATE lotes SET Estado = 'Inactivo', Stock_Lote = 0 WHERE ID_Lote = %s AND tenant_id = %s",
+            (id_lote, tenant_id)
         )
 
-    # Verificar si quedan lotes activos para este producto
-    # (descontando el lote que acabamos de desactivar)
-    activos_restantes = query(
-        "SELECT COUNT(*) as total FROM lotes WHERE producto_id = %s AND Estado = 'Activo' AND tenant_id = %s",
-        (producto_id, tenant_id)
-    )
-    producto_desactivado = False
+        # El stock que tenía el lote sale del inventario por la baja
+        if abs(stock_previo) > 1e-9:
+            registrar_movimiento_inventario(
+                tenant_id, producto, "ajuste", "baja_lote", -stock_previo,
+                id_lote=id_lote, conn=conn,
+            )
 
-    if activos_restantes and activos_restantes[0]["total"] == 0:
-        # No quedan lotes activos → desactivar el producto también
-        execute(
-            "UPDATE productos SET Estado = 'Inactivo' WHERE id = %s AND tenant_id = %s",
+        # Verificar si quedan lotes activos para este producto
+        # (descontando el lote que acabamos de desactivar)
+        activos_restantes = _q(conn,
+            "SELECT COUNT(*) as total FROM lotes WHERE producto_id = %s AND Estado = 'Activo' AND tenant_id = %s",
             (producto_id, tenant_id)
         )
-        producto_desactivado = True
+        producto_desactivado = False
 
-    return {
-        "ok": True,
-        "id_lote": id_lote,
-        "producto": producto,
-        "producto_desactivado": producto_desactivado
-    }
+        if activos_restantes and activos_restantes[0]["total"] == 0:
+            # No quedan lotes activos → desactivar el producto también
+            _e(conn,
+                "UPDATE productos SET Estado = 'Inactivo' WHERE id = %s AND tenant_id = %s",
+                (producto_id, tenant_id)
+            )
+            producto_desactivado = True
+
+        conn.commit()
+        return {
+            "ok": True,
+            "id_lote": id_lote,
+            "producto": producto,
+            "producto_desactivado": producto_desactivado
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_conn(conn)
 
 
 # ==============================================================================
