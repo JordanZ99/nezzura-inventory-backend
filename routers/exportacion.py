@@ -3,8 +3,10 @@
 # Exportación de datos del tenant: respaldo JSON + vista Excel (XLSX).
 #
 # SEGURIDAD:
-#   - Ambos endpoints usan Depends(get_tenant_id): el tenant_id sale SOLO del
-#     JWT validado por Supabase. NUNCA se acepta un tenant_id proveniente del
+#   - Todos los endpoints exigen JWT + permiso `ajustes` (sesión de empleado si
+#     modo_empleados está encendido; /export/respaldo solo propietario). El
+#     tenant_id sale SOLO del JWT validado por Supabase. NUNCA se acepta un
+#     tenant_id proveniente del
 #     cliente (body, query o header), así que aunque alguien manipule la
 #     petición no puede descargar datos de otro tenant.
 #   - Cada consulta filtra por tenant_id (ver database/exportacion.py).
@@ -26,7 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant, requiere_propietario_tenant
 from database.exportacion import get_datos_tenant, generar_xlsx, _limpiar_para_json
 from database.conexion import query
 from database.almacenamiento import listar_imagenes
@@ -59,7 +61,7 @@ def _nombre_archivo(ext: str) -> str:
 
 
 @router.get("/json")
-def exportar_json(tenant_id: str = Depends(get_tenant_id)):
+def exportar_json(tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))):
     """
     Descarga el respaldo JSON con TODOS los datos del tenant autenticado.
     Envelope versionado para poder restaurarlo en el futuro.
@@ -86,7 +88,7 @@ def exportar_json(tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.get("/xlsx")
-def exportar_xlsx(tenant_id: str = Depends(get_tenant_id)):
+def exportar_xlsx(tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))):
     """
     Descarga un libro Excel (una hoja por tabla) con los datos del tenant,
     para que el cliente pueda verlos cómodamente.
@@ -153,7 +155,7 @@ def _extension_de_url(url: str) -> str:
 
 
 @router.get("/respaldo")
-def exportar_respaldo(tenant_id: str = Depends(get_tenant_id)):
+def exportar_respaldo(tenant_id: str = Depends(requiere_propietario_tenant())):
     """
     Descarga el respaldo COMPLETO del tenant en un ZIP: datos (JSON) + todas
     sus fotos (Cloudinary). Es la "descarga tu copia de seguridad" del flujo

@@ -15,7 +15,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant, requiere_sesion_tenant
 from database.almacenamiento import uso_actual, listar_imagenes
 from database.imagenes import liberar_urls
 
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/almacenamiento", tags=["Almacenamiento"])
 
 
 @router.get("/uso")
-def uso(tenant_id: str = Depends(get_tenant_id)):
+def uso(tenant_id: str = Depends(requiere_sesion_tenant())):
     """Estado del medidor de almacenamiento del tenant según su plan."""
     resultado = uso_actual(tenant_id)
     if not resultado.get("ok"):
@@ -35,7 +35,7 @@ def uso(tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.get("/imagenes")
-def imagenes(tenant_id: str = Depends(get_tenant_id)):
+def imagenes(tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))):
     """
     Inventario de imágenes del tenant para el gestor de espacio, ordenadas por
     peso: [{url, bytes, fuente, contexto, liberable}]. Las fotos del catálogo
@@ -56,7 +56,7 @@ class LiberaSolicitud(BaseModel):
 
 
 @router.post("/liberar")
-def liberar(data: LiberaSolicitud, tenant_id: str = Depends(get_tenant_id)):
+def liberar(data: LiberaSolicitud, tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))):
     """
     Gestor de espacio: libera imágenes (borrado en lote). Limpia las
     referencias del tenant, destruye los assets y la cuota se descuenta sola.

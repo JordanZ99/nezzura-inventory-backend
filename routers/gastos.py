@@ -14,7 +14,7 @@ from database.gastos import (
 )
 from database.gastos_programados import verificar_y_generar_gastos_programados
 from database.helpers import resolver_rango_q
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from schemas.gastos import (
     NuevoGasto, ActualizarGasto, CrearCategoriaGasto, RenombrarCategoriaGasto
 )
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/gastos", tags=["Gastos"])
 def listar_gastos(
     desde: Optional[str] = None,
     hasta: Optional[str] = None,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos")),
 ):
     """
     Gastos en la ventana contable pedida (?desde/?hasta, 'YYYY-MM-DD').
@@ -42,7 +42,7 @@ def listar_gastos(
 
 
 @router.post("/")
-def crear_gasto(data: NuevoGasto, tenant_id: str = Depends(get_tenant_id)):
+def crear_gasto(data: NuevoGasto, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Registra un nuevo gasto."""
     return insertar_gasto(
         fecha=data.fecha,
@@ -56,19 +56,19 @@ def crear_gasto(data: NuevoGasto, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.put("/{gasto_id}/confirmar")
-def confirmar_gasto_endpoint(gasto_id: int, tenant_id: str = Depends(get_tenant_id)):
+def confirmar_gasto_endpoint(gasto_id: int, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Cambia el estado del gasto a 'pagado'."""
     return confirmar_gasto(gasto_id, tenant_id)
 
 
 @router.put("/{gasto_id}/descartar")
-def descartar_gasto_endpoint(gasto_id: int, tenant_id: str = Depends(get_tenant_id)):
+def descartar_gasto_endpoint(gasto_id: int, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Cambia el estado del gasto a 'descartado'."""
     return descartar_gasto(gasto_id, tenant_id)
 
 
 @router.put("/{gasto_id}")
-def editar_gasto(gasto_id: int, data: ActualizarGasto, tenant_id: str = Depends(get_tenant_id)):
+def editar_gasto(gasto_id: int, data: ActualizarGasto, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Actualiza monto, categoría y descripción de un gasto existente."""
     return actualizar_gasto(
         gasto_id=gasto_id,
@@ -80,7 +80,7 @@ def editar_gasto(gasto_id: int, data: ActualizarGasto, tenant_id: str = Depends(
 
 
 @router.delete("/{gasto_id}")
-def borrar_gasto(gasto_id: int, tenant_id: str = Depends(get_tenant_id)):
+def borrar_gasto(gasto_id: int, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Elimina un gasto por id."""
     return eliminar_gasto(gasto_id, tenant_id)
 
@@ -90,24 +90,24 @@ def borrar_gasto(gasto_id: int, tenant_id: str = Depends(get_tenant_id)):
 # =============================================================================
 
 @router.get("/categorias")
-def obtener_categorias_gasto(tenant_id: str = Depends(get_tenant_id)):
+def obtener_categorias_gasto(tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Devuelve la lista de categorías de gasto del tenant."""
     return listar_categorias_gasto(tenant_id)
 
 
 @router.post("/categorias")
-def crear_categoria_gasto_endpoint(data: CrearCategoriaGasto, tenant_id: str = Depends(get_tenant_id)):
+def crear_categoria_gasto_endpoint(data: CrearCategoriaGasto, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Crea una categoría de gasto nueva."""
     return crear_categoria_gasto(data.nombre, tenant_id)
 
 
 @router.put("/categorias/{categoria}")
-def editar_categoria_gasto_endpoint(categoria: str, data: RenombrarCategoriaGasto, tenant_id: str = Depends(get_tenant_id)):
+def editar_categoria_gasto_endpoint(categoria: str, data: RenombrarCategoriaGasto, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Renombra una categoría de gasto."""
     return renombrar_categoria_gasto(categoria, data.nuevo_nombre, tenant_id)
 
 
 @router.delete("/categorias/{categoria}")
-def borrar_categoria_gasto_endpoint(categoria: str, tenant_id: str = Depends(get_tenant_id)):
+def borrar_categoria_gasto_endpoint(categoria: str, tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """Elimina una categoría de gasto. Los gastos que la usaban se reasignan a 'Otros'."""
     return eliminar_categoria_gasto(categoria, tenant_id)

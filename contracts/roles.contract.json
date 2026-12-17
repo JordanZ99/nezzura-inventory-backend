@@ -2,13 +2,15 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "Contrato de Roles configurables por tenant (migración 092): catálogo propio roles_tenant con nombre, permisos, secciones de interfaz y pantalla de inicio. Al primer uso se siembran los roles base según tenants.giro; el dueño puede editarlos y crear/borrar los propios. Generado desde backend/schemas/roles.py y backend/database/roles.py.",
   "reglas_global": {
-    "descripcion": "Cada tenant tiene su catálogo de roles. Los roles son gating de interfaz/permisos del frontend hasta la fase 4 (el JWT del negocio sigue siendo la credencial del servidor).",
+    "descripcion": "Cada tenant tiene su catálogo de roles. Desde la fase 4 (migración 094) los permisos se exigen en el servidor por endpoint según el rol de la sesión de empleado; la UI usa `interfaz` e `inicio` para la navegación. Anti-escalamiento: un actor no propietario con permiso `empleados` solo gestiona roles con permisos que él mismo tiene y no edita/borra el rol de dueño ni su propio rol.",
     "tenant_id": { "type": "string", "format": "uuid", "nota": "Nunca se envía — sale del JWT de Supabase en el backend." },
     "protecciones": {
-      "rol_propietario": "El rol con es_propietario=true (clave 'dueno') no se puede eliminar. Debe quedar al menos un empleado activo con él. Sus campos nombre/permisos/interfaz/inicio sí son editables.",
+      "rol_propietario": "El rol con es_propietario=true (clave 'dueno') no se puede eliminar. Debe quedar al menos un empleado activo con él. Sus campos nombre/permisos/interfaz/inicio sí son editables (solo por el dueño).",
       "campos_inmutables": "clave, es_sistema y es_propietario no se editan vía PATCH.",
-      "borrado": "Un rol con empleados asignados no se puede eliminar (primero reasignarlos)."
+      "borrado": "Un rol con empleados asignados no se puede eliminar (primero reasignarlos).",
+      "anti_escalamiento": "Un actor no propietario con permiso `empleados` no puede crear/editar/borrar roles con permisos que su propio rol no tiene, ni conceder permisos nuevos, ni tocar el rol de dueño ni su propio rol."
     },
+    "autorizacion": "Desde la fase 4 todos los endpoints de /roles/ exigen sesión de empleado + permiso `empleados` (o bootstrap con modo_empleados=true y 0 empleados). Con modo_empleados=false el JWT del dueño equivale a propietario.",
     "permisos_enum": [
       "pos", "mesas", "cocina", "cancelar_ordenes", "mesas_gestionar",
       "inventario", "estadisticas", "gastos", "clientes", "cobros",
@@ -29,10 +31,10 @@
     }
   },
   "endpoints": {
-    "GET /roles/": "Lista los roles del tenant (siembra perezosa de los roles base del giro si aún no tiene ninguno). Orden: propietario primero, luego sistema, luego creación.",
-    "POST /roles/": "Crea un rol propio con nombre, descripción, permisos, interfaz e inicio. clave opcional (si se omite se deriva del nombre como slug único).",
-    "PATCH /roles/{rol_id}": "Edita nombre, descripción, permisos, interfaz y/o inicio de cualquier rol (incluido el propietario).",
-    "DELETE /roles/{rol_id}": "Elimina un rol no propietario y sin empleados asignados."
+    "GET /roles/": "Lista los roles del tenant (siembra perezosa de los roles base del giro si aún no tiene ninguno). Orden: propietario primero, luego sistema, luego creación. Exige sesión + permiso `empleados` (o bootstrap con 0 empleados).",
+    "POST /roles/": "Crea un rol propio con nombre, descripción, permisos, interfaz e inicio. clave opcional (si se omite se deriva del nombre como slug único). Un actor no propietario no puede conceder permisos que no tiene.",
+    "PATCH /roles/{rol_id}": "Edita nombre, descripción, permisos, interfaz y/o inicio de cualquier rol (incluido el propietario). Un actor no propietario no puede editar el rol de dueño, su propio rol, roles con más permisos que los suyos ni conceder permisos nuevos.",
+    "DELETE /roles/{rol_id}": "Elimina un rol no propietario y sin empleados asignados. Un actor no propietario no puede borrar su propio rol ni uno con más permisos que los suyos."
   },
   "entities": {
     "RolTenant": {

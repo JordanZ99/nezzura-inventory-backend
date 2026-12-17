@@ -2,7 +2,8 @@
 # backend/routers/catalogo_publicado.py
 # Publish del catálogo desde el modo OFFLINE (híbrido básico/plus).
 #
-# Autenticación normal de la API: JWT de Supabase (get_tenant_id). El tenant
+# Autenticación normal de la API: JWT de Supabase + permiso `ajustes` cuando
+# modo_empleados está encendido (publicar el catálogo es configuración). El tenant
 # sale SIEMPRE de la sesión, nunca del body. El Modo Local legado (licencia
 # de dispositivo) está retirado.
 #
@@ -23,7 +24,7 @@ from database.catalogo_publicado import (
     subir_foto_catalogo,
 )
 from database.catalogo_esquema import MAX_LARGO_CLAVE, MAX_LARGO_HASH
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from routers.subidas import leer_foto_limitada
 
 router = APIRouter(prefix="/catalogo-publicado", tags=["Catálogo publicado"])
@@ -44,7 +45,7 @@ class SolicitudDelta(BaseModel):
 
 
 @router.post("/delta")
-def publicar_delta(data: SolicitudDelta, tenant_id: str = Depends(get_tenant_id)):
+def publicar_delta(data: SolicitudDelta, tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))):
     """Aplica el delta del dispositivo: filas nuevas/cambiadas + borrados.
 
     Respuesta: {"ok": True, "aplicadas": N, "eliminadas": N, "slug": uuid} —
@@ -61,7 +62,7 @@ def publicar_delta(data: SolicitudDelta, tenant_id: str = Depends(get_tenant_id)
 async def publicar_foto(
     foto: UploadFile = File(...),
     nombre: str = Form(""),
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("ajustes")),
 ):
     """Sube UNA foto del catálogo local a Cloudinary y devuelve su URL.
 

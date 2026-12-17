@@ -2,7 +2,8 @@
 # backend/routers/catalogo_gestion.py
 # Router PRIVADO para gestionar la configuración del catálogo público.
 #
-# Todos los endpoints requieren JWT (Depends(get_tenant_id)). El SQL y las
+# Todos los endpoints exigen sesión + permiso `ajustes` (modo empleados) y el
+# JWT del negocio. El SQL y las
 # validaciones viven en database/catalogo.py; este router solo rutea HTTP y
 # mapea los dicts de dominio {ok, status, mensaje} a HTTPException.
 #
@@ -18,7 +19,7 @@
 # ==============================================================================
 
 from fastapi import APIRouter, Depends, HTTPException
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from database.catalogo import obtener_config, actualizar_config
 from schemas.catalogo import ActualizarCatalogo
 
@@ -34,7 +35,7 @@ def _traducir_error(resultado: dict) -> None:
 
 
 @router.get("")
-def obtener_config_catalogo(tenant_id: str = Depends(get_tenant_id)):
+def obtener_config_catalogo(tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))):
     """
     Retorna la configuración del catálogo del tenant (incluye el logo del
     negocio, que vive en la tabla tenants).
@@ -46,7 +47,7 @@ def obtener_config_catalogo(tenant_id: str = Depends(get_tenant_id)):
 @router.put("")
 def actualizar_config_catalogo(
     data: ActualizarCatalogo,
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("ajustes"))
 ):
     """
     Actualiza la configuración del catálogo (PATCH parcial).

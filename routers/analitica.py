@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from analisis.reglas import evaluar
 from database.analitica import generar
 from database.helpers import resolver_rango_q, ventana_ts_de_rango
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 
 router = APIRouter(prefix="/analitica", tags=["Análisis Inteligente"])
 
@@ -22,7 +22,7 @@ def resumen(
     desde: Optional[str] = None,
     hasta: Optional[str] = None,
     todo: bool = False,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """Métricas + hallazgos del período."""
     if todo:

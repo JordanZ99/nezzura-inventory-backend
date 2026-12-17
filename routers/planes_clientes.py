@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from schemas.planes_clientes import PlanNuevo, PlanActualizar
 from database import planes_clientes as db_planes
 
@@ -28,7 +28,7 @@ def _revisar(resultado: dict, mensaje: str) -> dict:
 @router.get("/")
 def listar(
     estado: Optional[str] = Query(None, pattern="^(cobrando|gratis|pausado)$"),
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("cobros")),
 ):
     """Cuaderno completo de planes otorgados (con nombre del cliente).
     Con `estado` filtra una sola vista (cobrando/gratis/pausado)."""
@@ -36,7 +36,7 @@ def listar(
 
 
 @router.post("/")
-def crear(data: PlanNuevo, tenant_id: str = Depends(get_tenant_id)):
+def crear(data: PlanNuevo, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Anota que este cliente tiene el plan indicado (registro informativo:
     si va a cobrarse, la cuota se crea aparte en la pestaña Cuotas)."""
     resultado = db_planes.crear_plan(
@@ -49,7 +49,7 @@ def crear(data: PlanNuevo, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.patch("/{plan_id}")
-def actualizar(plan_id: str, data: PlanActualizar, tenant_id: str = Depends(get_tenant_id)):
+def actualizar(plan_id: str, data: PlanActualizar, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Edita cliente/plan/estado/monto/fecha/notas (monto 0 = quitarlo)."""
     resultado = db_planes.actualizar_plan(
         tenant_id, plan_id,
@@ -61,7 +61,7 @@ def actualizar(plan_id: str, data: PlanActualizar, tenant_id: str = Depends(get_
 
 
 @router.delete("/{plan_id}")
-def eliminar(plan_id: str, tenant_id: str = Depends(get_tenant_id)):
+def eliminar(plan_id: str, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Borra la anotación del cuaderno (no toca cuotas ni cobros)."""
     resultado = db_planes.eliminar_plan(tenant_id, plan_id)
     _revisar(resultado, "Anotación no encontrada")

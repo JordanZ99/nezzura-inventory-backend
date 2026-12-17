@@ -10,8 +10,10 @@
 #
 # La UI usa la lista ordenada `interfaz` para decidir qué secciones muestra y
 # `inicio` para la ruta inicial; `permisos` controla acciones concretas (POS,
-# cocina, cancelar, etc.). Hasta la fase 4 esto es gating de cliente: el JWT
-# del negocio sigue siendo la credencial de la API.
+# cocina, cancelar, etc.) y desde la fase 4 se exige en el servidor por endpoint
+# (dependencies.py). Guardrails anti-escalamiento: un actor no propietario con
+# permiso `empleados` solo gestiona roles con permisos que él mismo tiene, y
+# nunca edita/borra el rol de dueño ni su propio rol.
 # ==============================================================================
 
 import json
@@ -207,6 +209,24 @@ def normalizar_inicio(inicio) -> tuple[str | None, str | None]:
     return inicio, None
 
 
+def actor_es_propietario(actor: dict | None) -> bool:
+    """Sin actor (llamadas internas) o con es_propietario = dueño."""
+    return actor is None or bool(actor.get("es_propietario"))
+
+
+def permisos_son_subconjunto(permisos, actor: dict | None) -> bool:
+    """¿Los permisos activos de `permisos` están contenidos en los del actor?
+
+    Base del anti-escalamiento: un rol no propietario con permiso `empleados`
+    no puede crear ni conceder permisos que él mismo no tiene.
+    """
+    if actor_es_propietario(actor):
+        return True
+    norm, _ = normalizar_permisos(permisos or {})
+    actor_perm = (actor or {}).get("permisos") or {}
+    return all(bool(actor_perm.get(k)) for k, v in (norm or {}).items() if v)
+
+
 def _rol_publico(fila: dict) -> dict:
     permisos, _ = normalizar_permisos(fila.get("permisos") or {})
     interfaz, _ = normalizar_interfaz(fila.get("interfaz") or [])
@@ -371,6 +391,7 @@ def crear_rol(
     permisos=None,
     interfaz=None,
     inicio=None,
+    actor: dict | None = None,
 ) -> dict:
     asegurar_roles(tenant_id)
     nombre_limpio, err = _validar_nombre(nombre)
@@ -379,6 +400,10 @@ def crear_rol(
     permisos_norm, err = normalizar_permisos(permisos)
     if err:
         return {"ok": False, "tipo": "validacion", "mensaje": err}
+    # Anti-escalamiento: no conceder permisos que el actor no tiene.
+    if not permisos_son_subconjunto(permisos_norm, actor):
+        return {"ok": False, "tipo": "permiso",
+                "mensaje": "No puedes conceder permisos que tú no tienes."}
     interfaz_norm, err = normalizar_interfaz(interfaz)
     if err:
         return {"ok": False, "tipo": "validacion", "mensaje": err}
@@ -450,13 +475,14 @@ def crear_rol(
         release_conn(conn)
 
 
-def actualizar_rol(rol_id: str, tenant_id: str, campos: dict) -> dict:
+def actualizar_rol(rol_id: str, tenant_id: str, campos: dict,
+                   actor: dict | None = None) -> dict:
     asegurar_roles(tenant_id)
     conn = get_conn()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
-                "SELECT id, es_propietario FROM roles_tenant "
+                "SELECT id, clave, es_propietario, permisos FROM roles_tenant "
                 "WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
                 (rol_id, tenant_id),
             )
@@ -464,6 +490,21 @@ def actualizar_rol(rol_id: str, tenant_id: str, campos: dict) -> dict:
             if not actual:
                 conn.rollback()
                 return {"ok": False, "tipo": "no_encontrado", "mensaje": "Rol no encontrado"}
+
+            if not actor_es_propietario(actor):
+                if bool(actual.get("es_propietario")):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes modificar el rol de dueño."}
+                actor_rol_id = (actor or {}).get("rol_id")
+                if actor_rol_id and str(actor_rol_id) == str(rol_id):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes modificar tu propio rol."}
+                if not permisos_son_subconjunto(actual.get("permisos"), actor):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes gestionar un rol con más permisos que los tuyos."}
 
             asignaciones: list[str] = []
             valores: list = []
@@ -487,6 +528,10 @@ def actualizar_rol(rol_id: str, tenant_id: str, campos: dict) -> dict:
                 if err:
                     conn.rollback()
                     return {"ok": False, "tipo": "validacion", "mensaje": err}
+                if not permisos_son_subconjunto(permisos_norm, actor):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes conceder permisos que tú no tienes."}
                 asignaciones.append("permisos = %s::jsonb")
                 valores.append(json.dumps(permisos_norm or {}))
             if campos.get("interfaz") is not None:
@@ -532,13 +577,14 @@ def actualizar_rol(rol_id: str, tenant_id: str, campos: dict) -> dict:
         release_conn(conn)
 
 
-def eliminar_rol(rol_id: str, tenant_id: str) -> dict:
+def eliminar_rol(rol_id: str, tenant_id: str,
+                 actor: dict | None = None) -> dict:
     asegurar_roles(tenant_id)
     conn = get_conn()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
-                "SELECT id, es_propietario FROM roles_tenant "
+                "SELECT id, clave, es_propietario, permisos FROM roles_tenant "
                 "WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
                 (rol_id, tenant_id),
             )
@@ -550,6 +596,16 @@ def eliminar_rol(rol_id: str, tenant_id: str) -> dict:
                 conn.rollback()
                 return {"ok": False, "tipo": "validacion",
                         "mensaje": "El rol de dueño no se puede eliminar"}
+            if not actor_es_propietario(actor):
+                actor_rol_id = (actor or {}).get("rol_id")
+                if actor_rol_id and str(actor_rol_id) == str(rol_id):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes eliminar tu propio rol."}
+                if not permisos_son_subconjunto(rol.get("permisos"), actor):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes gestionar un rol con más permisos que los tuyos."}
             cur.execute(
                 "SELECT COUNT(*) AS c FROM empleados WHERE tenant_id = %s AND rol_id = %s::uuid",
                 (tenant_id, rol_id),

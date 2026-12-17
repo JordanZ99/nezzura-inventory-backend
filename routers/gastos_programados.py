@@ -4,7 +4,7 @@
 # ==============================================================================
 
 from fastapi import APIRouter, Depends
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from database.conexion import query
 from database.gastos_programados import (
     crear_gasto_programado, ejecutar_gasto_programado,
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/gastos_programados", tags=["Gastos Programados"])
 
 
 @router.get("")
-def listar_gastos_programados(tenant_id: str = Depends(get_tenant_id)):
+def listar_gastos_programados(tenant_id: str = Depends(requiere_permiso_tenant("gastos"))):
     """
     Retorna todas las reglas de gastos programados del tenant.
     Incluye 'ultimo_monto': el monto del último gasto generado por cada regla.
@@ -43,7 +43,7 @@ def listar_gastos_programados(tenant_id: str = Depends(get_tenant_id)):
 @router.post("")
 def crear_gasto_programado_endpoint(
     data: NuevoGastoProgramado,
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos"))
 ):
     """Crea una nueva regla de gasto programado."""
     return crear_gasto_programado(
@@ -60,7 +60,7 @@ def crear_gasto_programado_endpoint(
 def actualizar_gasto_programado_endpoint(
     gasto_prog_id: str,
     data: ActualizarGastoProgramado,
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos"))
 ):
     """Actualiza una regla de gasto programado existente."""
     return actualizar_gasto_programado(
@@ -77,7 +77,7 @@ def actualizar_gasto_programado_endpoint(
 @router.delete("/{gasto_prog_id}")
 def eliminar_gasto_programado_endpoint(
     gasto_prog_id: str,
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos"))
 ):
     """Elimina una regla de gasto programado."""
     return eliminar_gasto_programado(gasto_prog_id, tenant_id)
@@ -86,7 +86,7 @@ def eliminar_gasto_programado_endpoint(
 @router.post("/{gasto_prog_id}/ejecutar")
 def ejecutar_gasto_programado_endpoint(
     gasto_prog_id: str,
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos"))
 ):
     """Ejecuta inmediatamente una regla de gasto programado."""
     return ejecutar_gasto_programado(gasto_prog_id, tenant_id)
@@ -95,7 +95,7 @@ def ejecutar_gasto_programado_endpoint(
 @router.get("/{gasto_prog_id}/estimacion")
 def estimar_monto_endpoint(
     gasto_prog_id: str,
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos"))
 ):
     """Calcula el monto estimado que generaría la regla."""
     return estimar_monto(gasto_prog_id, tenant_id)

@@ -15,7 +15,7 @@ from psycopg2.errors import UndefinedTable
 
 from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
-from dependencies import get_tenant_id
+from dependencies import get_tenant_id_supabase, ErrorAutorizacion
 from database.trafico import LimiteTraficoExcedido
 from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, empleados, roles, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth, trafico
 from muse.server import app_mcp, servidor
@@ -126,6 +126,15 @@ async def limite_trafico_handler(request: Request, exc: LimiteTraficoExcedido):
         headers=exc.cabeceras(),
     )
 
+# Autorización de empleados (fase 4): 401/403 con `codigo` estable para que
+# el frontend distinga sesión vencida (pedir PIN) de permiso insuficiente.
+@app.exception_handler(ErrorAutorizacion)
+async def error_autorizacion_handler(request: Request, exc: ErrorAutorizacion):
+    contenido: dict = {"detail": exc.detail, "codigo": exc.codigo}
+    if exc.permiso:
+        contenido["permiso"] = exc.permiso
+    return JSONResponse(status_code=exc.status_code, content=contenido)
+
 # SQLSTATE 42P01 (tabla inexistente) → 503 con marcador explícito.
 # El frontend SOLO reintenta con /init-db cuando recibe este marcador;
 # cualquier otro fallo (timeout, red, pool agotado) falla rápido y
@@ -179,7 +188,7 @@ def root():
 
 
 @app.get("/init-db")
-def forzar_init_db(tenant_id: str = Depends(get_tenant_id)):
+def forzar_init_db(tenant_id: str = Depends(get_tenant_id_supabase)):
     """Re-crea las tablas si fueron borradas accidentalmente.
 
     Requiere JWT: el frontend lo llama al recibir DB_NO_INICIALIZADA. El

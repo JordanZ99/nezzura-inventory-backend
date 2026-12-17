@@ -9,7 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from schemas.ordenes import OrdenNueva, OrdenActualizar
 from database import ordenes as db_ordenes
 
@@ -29,7 +29,7 @@ def listar(
     estado: Optional[str] = Query(None, pattern="^(recibido|en_proceso|esperando|listo|entregado|cancelado)$"),
     cliente_id: Optional[str] = None,
     solo_abiertas: bool = False,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("ordenes")),
 ):
     """Órdenes del negocio (con nombre del cliente y saldo del cobro enlazado).
     `solo_abiertas` = cola de trabajo vivo (todo menos entregado/cancelado)."""
@@ -39,7 +39,7 @@ def listar(
 
 
 @router.post("/")
-def crear(data: OrdenNueva, tenant_id: str = Depends(get_tenant_id)):
+def crear(data: OrdenNueva, tenant_id: str = Depends(requiere_permiso_tenant("ordenes"))):
     """Abre una orden de servicio (intake mínimo: título)."""
     resultado = db_ordenes.crear_orden(
         tenant_id, data.titulo, tipo=data.tipo, cliente_id=data.cliente_id,
@@ -52,7 +52,7 @@ def crear(data: OrdenNueva, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.patch("/{orden_id}")
-def actualizar(orden_id: str, data: OrdenActualizar, tenant_id: str = Depends(get_tenant_id)):
+def actualizar(orden_id: str, data: OrdenActualizar, tenant_id: str = Depends(requiere_permiso_tenant("ordenes"))):
     """Edita la orden. Pasar a 'entregado' sella fecha_entregado=HOY."""
     resultado = db_ordenes.actualizar_orden(
         tenant_id, orden_id,
@@ -68,7 +68,7 @@ def actualizar(orden_id: str, data: OrdenActualizar, tenant_id: str = Depends(ge
 
 
 @router.delete("/{orden_id}")
-def eliminar(orden_id: str, tenant_id: str = Depends(get_tenant_id)):
+def eliminar(orden_id: str, tenant_id: str = Depends(requiere_permiso_tenant("ordenes"))):
     """Borra la orden (el cobro enlazado no se toca)."""
     resultado = db_ordenes.eliminar_orden(tenant_id, orden_id)
     _revisar(resultado, "Orden no encontrada")

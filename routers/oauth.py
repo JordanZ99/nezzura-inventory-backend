@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from database import oauth_mcp
-from dependencies import get_tenant_id
+from dependencies import requiere_propietario_tenant
 from schemas.oauth import AutorizarOAuth, DenegarOAuth
 
 router = APIRouter(tags=["OAuth MCP"])
@@ -167,7 +167,7 @@ def authorize(
 
 @router.post("/oauth/authorize/approve")
 def authorize_approve(
-    data: AutorizarOAuth, request: Request, tenant_id: str = Depends(get_tenant_id)
+    data: AutorizarOAuth, request: Request, tenant_id: str = Depends(requiere_propietario_tenant())
 ):
     cli = oauth_mcp.obtener_cliente(data.client_id)
     if not cli:

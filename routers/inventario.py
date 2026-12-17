@@ -5,7 +5,7 @@
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends
 from typing import Optional
-from dependencies import get_tenant_id
+from dependencies import get_tenant_id_supabase, requiere_alguno_tenant, requiere_permiso_tenant
 from routers.subidas import leer_foto_limitada
 
 from database.imagenes import (
@@ -73,7 +73,7 @@ router = APIRouter(prefix="/inventario", tags=["Inventario"])
 
 
 @router.get("/me")
-def obtener_mi_perfil(tenant_id: str = Depends(get_tenant_id)):
+def obtener_mi_perfil(tenant_id: str = Depends(get_tenant_id_supabase)):
     """
     Este endpoint está protegido.
     Lee el JWT del Header, lo decodifica y devuelve el ID del usuario
@@ -84,7 +84,7 @@ def obtener_mi_perfil(tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.patch("/me")
-def actualizar_mi_perfil(data: ActualizarPerfil, tenant_id: str = Depends(get_tenant_id)):
+def actualizar_mi_perfil(data: ActualizarPerfil, tenant_id: str = Depends(requiere_permiso_tenant("ajustes", permitir_bootstrap=True))):
     """
     Actualiza la configuración del perfil del tenant:
     - modo_precio_sugerido: cómo el POS sugiere el precio.
@@ -103,14 +103,14 @@ def actualizar_mi_perfil(data: ActualizarPerfil, tenant_id: str = Depends(get_te
 
 
 @router.get("/")
-def listar_inventario(tenant_id: str = Depends(get_tenant_id)):
+def listar_inventario(tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Vista consolidada: un producto = una fila con stock total."""
     resultado = get_inventario_consolidado(tenant_id)
     return resultado
 
 
 @router.get("/lotes")
-def listar_lotes(tenant_id: str = Depends(get_tenant_id)):
+def listar_lotes(tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Todos los lotes activos con detalle de costo y stock por lote."""
     resultado = get_lotes(tenant_id)
     return resultado
@@ -118,7 +118,7 @@ def listar_lotes(tenant_id: str = Depends(get_tenant_id)):
 
 @router.get("/movimientos")
 def listar_movimientos(
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("inventario")),
     limit: int = 50,
     offset: int = 0,
     tipo: Optional[str] = None,
@@ -142,20 +142,20 @@ def listar_movimientos(
 
 
 @router.get("/lotes/{producto}")
-def lotes_por_producto(producto: str, tenant_id: str = Depends(get_tenant_id)):
+def lotes_por_producto(producto: str, tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Lotes activos de un producto específico."""
     return get_detalle_lotes(producto, tenant_id)
 
 
 @router.get("/productos")
-def listar_productos(tenant_id: str = Depends(get_tenant_id)):
+def listar_productos(tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Metadatos de todos los productos."""
     resultado = get_productos_meta(tenant_id)
     return resultado
 
 
 @router.post("/")
-def crear_producto(data: NuevoProducto, tenant_id: str = Depends(get_tenant_id)):
+def crear_producto(data: NuevoProducto, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Registra un producto nuevo con su primer lote, VARIACIONES y RECETA
     (si vienen) en UNA sola transacción atómica.
@@ -194,7 +194,7 @@ def crear_producto(data: NuevoProducto, tenant_id: str = Depends(get_tenant_id))
 
 
 @router.post("/restock")
-def restockear(data: Restock, tenant_id: str = Depends(get_tenant_id)):
+def restockear(data: Restock, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Añade stock a un producto existente (nuevo lote o suma al existente).
     Si el producto maneja stock por variación, `variacion` es obligatoria."""
     resultado = agregar_lote(
@@ -216,7 +216,7 @@ def restockear(data: Restock, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.post("/foto/{producto}")
-async def subir_foto(producto: str, foto: UploadFile = File(...), tenant_id: str = Depends(get_tenant_id)):
+async def subir_foto(producto: str, foto: UploadFile = File(...), tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Sube la foto de un producto a Cloudinary y devuelve la URL segura.
 
     Con cuota de almacenamiento (migración 071): si el tenant cruzó el límite
@@ -233,7 +233,7 @@ async def subir_foto(producto: str, foto: UploadFile = File(...), tenant_id: str
 
 
 @router.post("/borrar_imagen")
-def borrar_imagen(data: BorrarImagen, tenant_id: str = Depends(get_tenant_id)):
+def borrar_imagen(data: BorrarImagen, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Borra una imagen de Cloudinary tras ser reemplazada o eliminada por el
     tenant (logo, banners de escritorio/móvil). Best-effort: si falla, no
@@ -243,7 +243,7 @@ def borrar_imagen(data: BorrarImagen, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.patch("/{producto}")
-def editar_producto(producto: str, data: ActualizarProducto, tenant_id: str = Depends(get_tenant_id)):
+def editar_producto(producto: str, data: ActualizarProducto, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Actualiza metadatos (descripción, imagen, estado) de un producto.
 
@@ -280,31 +280,31 @@ def editar_producto(producto: str, data: ActualizarProducto, tenant_id: str = De
 
 
 @router.patch("/lote/{id_lote}")
-def editar_lote(id_lote: str, data: ActualizarLote, tenant_id: str = Depends(get_tenant_id)):
+def editar_lote(id_lote: str, data: ActualizarLote, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Actualiza costo, precio de venta, stock y etiqueta de un lote específico."""
     return actualizar_lote(id_lote, data.costo, data.precio_venta, data.stock, tenant_id, etiqueta=data.etiqueta, variacion=data.variacion)
 
 
 @router.delete("/lote/{id_lote}")
-def borrar_lote(id_lote: str, tenant_id: str = Depends(get_tenant_id)):
+def borrar_lote(id_lote: str, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Da de baja un lote. Si es el último activo, también desactiva el producto."""
     return eliminar_lote(id_lote, tenant_id)
 
 
 @router.get("/categorias")
-def obtener_categorias(tenant_id: str = Depends(get_tenant_id)):
+def obtener_categorias(tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Devuelve la lista de categorías del tenant con conteo de productos."""
     return listar_categorias(tenant_id)
 
 
 @router.post("/categoria/crear")
-def crear_categoria_endpoint(data: CrearCategoria, tenant_id: str = Depends(get_tenant_id)):
+def crear_categoria_endpoint(data: CrearCategoria, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Crea una categoría nueva o devuelve la existente si ya existe."""
     return crear_categoria(data.nombre, tenant_id)
 
 
 @router.patch("/categoria/{categoria}")
-def editar_categoria(categoria: str, data: RenombrarCategoria, tenant_id: str = Depends(get_tenant_id)):
+def editar_categoria(categoria: str, data: RenombrarCategoria, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Renombra una categoría existente.
     Actualiza todas las relaciones automáticamente (el slug se recalcula).
@@ -313,13 +313,13 @@ def editar_categoria(categoria: str, data: RenombrarCategoria, tenant_id: str = 
 
 
 @router.delete("/categoria/{categoria}")
-def borrar_categoria(categoria: str, tenant_id: str = Depends(get_tenant_id)):
+def borrar_categoria(categoria: str, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Elimina una categoría de todos los productos del tenant."""
     return eliminar_categoria_de_productos(categoria, tenant_id)
 
 
 @router.patch("/categoria/{categoria}/visibilidad")
-def alternar_visibilidad_catalogo(categoria: str, tenant_id: str = Depends(get_tenant_id)):
+def alternar_visibilidad_catalogo(categoria: str, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Alterna la visibilidad de una categoría en el catálogo público.
     Si estaba visible, se oculta; si estaba oculta, se muestra.
@@ -328,7 +328,7 @@ def alternar_visibilidad_catalogo(categoria: str, tenant_id: str = Depends(get_t
 
 
 @router.patch("/categorias/reordenar")
-def reordenar_categorias_endpoint(data: ReordenarCategorias, tenant_id: str = Depends(get_tenant_id)):
+def reordenar_categorias_endpoint(data: ReordenarCategorias, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Guarda el orden manual de las categorías del catálogo tras un drag & drop
     desde Personalización > Catálogo: [{id, orden}] con orden 1..N según la
@@ -346,26 +346,26 @@ def reordenar_categorias_endpoint(data: ReordenarCategorias, tenant_id: str = De
 # =============================================================================
 
 @router.get("/variaciones/{producto}")
-def obtener_variaciones(producto: str, tenant_id: str = Depends(get_tenant_id)):
+def obtener_variaciones(producto: str, tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Variaciones de un producto concreto (nombre + precio propio)."""
     return listar_variaciones_producto(producto, tenant_id)
 
 
 @router.post("/variaciones")
-def crear_variacion_endpoint(data: NuevaVariacion, tenant_id: str = Depends(get_tenant_id)):
+def crear_variacion_endpoint(data: NuevaVariacion, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Crea una variación nueva para un producto (nombre + precio propio + foto opcional).
     Si stock_inicial > 0, crea el lote de la variación (como en el ALTA)."""
     return crear_variacion(data.producto, data.nombre, data.precio, tenant_id, foto=data.foto, stock_inicial=data.stock_inicial, costo=data.costo, tamano_cm=data.tamano_cm)
 
 
 @router.patch("/variaciones/{variacion_id}")
-def editar_variacion_endpoint(variacion_id: int, data: ActualizarVariacion, tenant_id: str = Depends(get_tenant_id)):
+def editar_variacion_endpoint(variacion_id: int, data: ActualizarVariacion, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Actualiza nombre, precio, foto y/o tamaño de una variación."""
     return actualizar_variacion(variacion_id, data.nombre, data.precio, tenant_id, foto=data.foto, tamano_cm=data.tamano_cm)
 
 
 @router.delete("/variaciones/{variacion_id}")
-def borrar_variacion_endpoint(variacion_id: int, confirmar: bool = False, tenant_id: str = Depends(get_tenant_id)):
+def borrar_variacion_endpoint(variacion_id: int, confirmar: bool = False, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Elimina una variación del producto (borra también su foto de Cloudinary).
 
@@ -384,7 +384,7 @@ def borrar_variacion_endpoint(variacion_id: int, confirmar: bool = False, tenant
 async def subir_foto_variacion(
     variacion_id: int,
     foto: UploadFile = File(...),
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("inventario"))
 ):
     """
     Sube (o reemplaza) la foto propia de una variación a Cloudinary.
@@ -407,26 +407,26 @@ async def subir_foto_variacion(
 # =============================================================================
 
 @router.get("/recetas/{producto}")
-def obtener_recetas(producto: str, tenant_id: str = Depends(get_tenant_id)):
+def obtener_recetas(producto: str, tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """Materiales de un compuesto (nombre + cantidad por unidad)."""
     return listar_recetas_producto(producto, tenant_id)
 
 
 @router.post("/recetas")
-def agregar_material_endpoint(data: NuevoMaterialReceta, tenant_id: str = Depends(get_tenant_id)):
+def agregar_material_endpoint(data: NuevoMaterialReceta, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Añade (o actualiza) un material a la receta de un compuesto.
     variacion_id opcional: None = receta base, si no = receta de esa variación."""
     return agregar_material_receta(data.producto, data.material, data.cantidad, tenant_id, variacion_id=data.variacion_id)
 
 
 @router.patch("/recetas/{receta_id}")
-def editar_material_endpoint(receta_id: int, data: ActualizarMaterialReceta, tenant_id: str = Depends(get_tenant_id)):
+def editar_material_endpoint(receta_id: int, data: ActualizarMaterialReceta, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Actualiza la cantidad de un material en la receta."""
     return actualizar_material_receta(receta_id, data.cantidad, tenant_id)
 
 
 @router.delete("/recetas/{receta_id}")
-def borrar_material_endpoint(receta_id: int, tenant_id: str = Depends(get_tenant_id)):
+def borrar_material_endpoint(receta_id: int, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Elimina un material de la receta."""
     return eliminar_material_receta(receta_id, tenant_id)
 
@@ -439,7 +439,7 @@ def borrar_material_endpoint(receta_id: int, tenant_id: str = Depends(get_tenant
 # =============================================================================
 
 @router.get("/imagenes/{producto}")
-def listar_imagenes_producto(producto: str, tenant_id: str = Depends(get_tenant_id)):
+def listar_imagenes_producto(producto: str, tenant_id: str = Depends(requiere_alguno_tenant("inventario","pos","mesas"))):
     """
     Devuelve la galería completa de imágenes de un producto.
     Hasta 5 imágenes unificadas (la orden 1 es la principal).
@@ -455,7 +455,7 @@ async def subir_imagen_extra(
     producto: str,
     foto: UploadFile = File(...),
     orden_target: Optional[int] = Form(None),
-    tenant_id: str = Depends(get_tenant_id)
+    tenant_id: str = Depends(requiere_permiso_tenant("inventario"))
 ):
     """
     Sube una imagen a la galería de un producto.
@@ -472,7 +472,7 @@ async def subir_imagen_extra(
 
 
 @router.delete("/imagenes/{imagen_id}")
-def eliminar_imagen_extra(imagen_id: int, tenant_id: str = Depends(get_tenant_id)):
+def eliminar_imagen_extra(imagen_id: int, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Elimina una imagen de la galería de un producto.
     - Borra la imagen de Cloudinary.
@@ -487,7 +487,7 @@ def eliminar_imagen_extra(imagen_id: int, tenant_id: str = Depends(get_tenant_id
 
 
 @router.patch("/imagenes/{producto}/reordenar")
-def reordenar_imagenes(producto: str, data: ReordenarImagenes, tenant_id: str = Depends(get_tenant_id)):
+def reordenar_imagenes(producto: str, data: ReordenarImagenes, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Reordena las imágenes de la galería de un producto.
     Recibe un array de IDs en el nuevo orden (posición 0 = orden 1 = principal).
@@ -524,7 +524,7 @@ def _traducir_error_conteo(resultado: dict) -> None:
 
 
 @router.post("/conteos")
-def iniciar_conteo(data: AbrirConteo | None = None, tenant_id: str = Depends(get_tenant_id)):
+def iniciar_conteo(data: AbrirConteo | None = None, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Abre una sesión de conteo de auditoría congelando el snapshot del stock
     (un renglón por producto+variación, incluidos los de stock 0). Solo puede
@@ -543,19 +543,19 @@ def iniciar_conteo(data: AbrirConteo | None = None, tenant_id: str = Depends(get
 # Debe declararse ANTES que /conteos/{conteo_id} para que "activo" no se
 # capture como id de conteo.
 @router.get("/conteos/activo")
-def conteo_activo(tenant_id: str = Depends(get_tenant_id)):
+def conteo_activo(tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Sesión de conteo abierta (con sus renglones de captura) o conteo: null."""
     return conteos.get_conteo_activo(tenant_id)
 
 
 @router.get("/conteos")
-def listar_conteos(tenant_id: str = Depends(get_tenant_id), limit: int = 30):
+def listar_conteos(tenant_id: str = Depends(requiere_permiso_tenant("inventario")), limit: int = 30):
     """Historial de conteos cerrados (el más reciente primero) con su resumen."""
     return conteos.historial_conteos(tenant_id, limit=limit)
 
 
 @router.get("/conteos/{conteo_id}")
-def detalle_conteo(conteo_id: str, tenant_id: str = Depends(get_tenant_id)):
+def detalle_conteo(conteo_id: str, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Detalle de un conteo (abierto o cerrado) con el veredicto de cada renglón."""
     resultado = conteos.get_conteo(conteo_id, tenant_id)
     if not resultado.get("ok"):
@@ -565,7 +565,7 @@ def detalle_conteo(conteo_id: str, tenant_id: str = Depends(get_tenant_id)):
 
 @router.patch("/conteos/{conteo_id}/items")
 def guardar_capturas_conteo(conteo_id: str, data: GuardarCapturasConteo,
-                            tenant_id: str = Depends(get_tenant_id)):
+                            tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Autosave del conteo: fija el total contado (valor absoluto) de cada
     renglón (producto, variación). contado null borra la captura.
@@ -580,7 +580,7 @@ def guardar_capturas_conteo(conteo_id: str, data: GuardarCapturasConteo,
 
 @router.post("/conteos/{conteo_id}/items-manual")
 def agregar_renglon_manual(conteo_id: str, data: RenglonManualConteo,
-                           tenant_id: str = Depends(get_tenant_id)):
+                           tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Agrega al conteo abierto un renglón MANUAL: un producto que nunca se
     registró en el inventario y por eso no está en el snapshot. Con `inicial`
@@ -597,7 +597,7 @@ def agregar_renglon_manual(conteo_id: str, data: RenglonManualConteo,
 
 
 @router.post("/conteos/{conteo_id}/cerrar")
-def cerrar_conteo(conteo_id: str, data: CerrarConteo, tenant_id: str = Depends(get_tenant_id)):
+def cerrar_conteo(conteo_id: str, data: CerrarConteo, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """
     Cierra la sesión resolviendo cada diferencia CONTRA EL STOCK VIVO (las
     ventas hechas durante el conteo quedan absorbidas y no cuentan como merma).

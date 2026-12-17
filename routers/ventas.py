@@ -12,7 +12,7 @@ from database.ventas import (
     cobrar_carrito as cobrar_carrito_atomico,
 )
 from database.conexion import query          # Necesario para leer la venta actual al procesar un PATCH parcial
-from dependencies import get_tenant_id
+from dependencies import requiere_alguno_tenant, requiere_permiso_tenant
 from database.helpers import resolver_rango_q, ventana_ts_de_rango
 from fastapi import APIRouter, HTTPException, Depends
 from datetime import date
@@ -28,7 +28,7 @@ def listar_ventas(
     limit: int = 500,
     desde: Optional[str] = None,
     hasta: Optional[str] = None,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_alguno_tenant("pos","estadisticas")),
 ):
     """
     Renglones de venta en la ventana contable pedida (?desde/?hasta, 'YYYY-MM-DD').
@@ -48,7 +48,7 @@ def listar_ordenes(
     limit: int = 500,
     desde: Optional[str] = None,
     hasta: Optional[str] = None,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_alguno_tenant("pos","cocina","mesas","ordenes")),
 ):
     """
     Tickets (órdenes) con sus renglones anidados, más recientes primero.
@@ -73,7 +73,7 @@ def listar_ordenes_paginadas(
     por_pagina: int = 10,
     busqueda: Optional[str] = None,
     orden: str = "fecha-desc",
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_alguno_tenant("pos","cocina","mesas","ordenes")),
 ):
     """
     Historial de tickets paginado en servidor (una página por request).
@@ -96,7 +96,7 @@ def listar_ordenes_paginadas(
     )
 
 @router.patch("/ordenes/{orden_id}")
-def editar_orden(orden_id: str, data: ActualizarOrden, tenant_id: str = Depends(get_tenant_id)):
+def editar_orden(orden_id: str, data: ActualizarOrden, tenant_id: str = Depends(requiere_permiso_tenant("cancelar_ordenes"))):
     """
     Edita la FECHA y/o el COBRO de un ticket.
     - fecha: cambia el día contable del ticket y de todos sus renglones.
@@ -129,7 +129,7 @@ def editar_orden(orden_id: str, data: ActualizarOrden, tenant_id: str = Depends(
     return respuesta
 
 @router.delete("/ordenes/{orden_id}")
-def anular_ticket(orden_id: str, tenant_id: str = Depends(get_tenant_id)):
+def anular_ticket(orden_id: str, tenant_id: str = Depends(requiere_permiso_tenant("cancelar_ordenes"))):
     """Anula un ticket completo: restaura el stock de todos sus renglones."""
     resultado = anular_orden(orden_id, tenant_id)
     if not resultado.get("ok"):
@@ -137,7 +137,7 @@ def anular_ticket(orden_id: str, tenant_id: str = Depends(get_tenant_id)):
     return resultado
 
 @router.post("/cobrar")
-def cobrar_carrito(carrito: Carrito, tenant_id: str = Depends(get_tenant_id)):
+def cobrar_carrito(carrito: Carrito, tenant_id: str = Depends(requiere_permiso_tenant("pos"))):
     """
     Cobra los items del carrito en UNA SOLA transacción atómica:
     el stock se descuenta (PEPS) y las ventas se registran juntas.
@@ -190,7 +190,7 @@ def cobrar_carrito(carrito: Carrito, tenant_id: str = Depends(get_tenant_id)):
     return resultado
 
 @router.patch("/{venta_id}")
-def corregir_venta(venta_id: int, data: ActualizarVenta, tenant_id: str = Depends(get_tenant_id)):
+def corregir_venta(venta_id: int, data: ActualizarVenta, tenant_id: str = Depends(requiere_permiso_tenant("cancelar_ordenes"))):
     """
     Modifica una venta.
     Acepta PATCH parcial: si un campo no viene en el body, se conserva el valor
@@ -228,7 +228,7 @@ def corregir_venta(venta_id: int, data: ActualizarVenta, tenant_id: str = Depend
     return resultado
 
 @router.delete("/{venta_id}")
-def borrar_venta(venta_id: int, tenant_id: str = Depends(get_tenant_id)):
+def borrar_venta(venta_id: int, tenant_id: str = Depends(requiere_permiso_tenant("cancelar_ordenes"))):
     """Anula una venta y restaura el stock (transacción única)."""
     resultado = eliminar_venta(venta_id, tenant_id)
     if not resultado.get("ok"):

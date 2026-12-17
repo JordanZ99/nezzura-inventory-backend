@@ -2,7 +2,8 @@
 # backend/routers/sync.py
 # Sincronización del Modo Offline (híbrido) para planes básico/plus.
 #
-# Autenticación: sesión Supabase (Depends(get_tenant_id)) — el modo híbrido
+# Autenticación: sesión Supabase + cualquier sesión de empleado activa cuando
+# modo_empleados está encendido (requiere_sesion_tenant) — el modo híbrido
 # opera con sesión; NO usa licencias de dispositivo (eso era el plan local).
 #
 #   POST /sync/subir  → delta del dispositivo (append-only + replay PEPS)
@@ -12,7 +13,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from dependencies import get_tenant_id
+from dependencies import requiere_sesion_tenant
 from database.sync import subir_delta, bajar_delta, query_log, _ErrorSync
 
 router = APIRouter(prefix="/sync", tags=["Sincronización"])
@@ -32,7 +33,7 @@ class SolicitudSubida(BaseModel):
 
 
 @router.post("/subir")
-def subir(data: SolicitudSubida, tenant_id: str = Depends(get_tenant_id)):
+def subir(data: SolicitudSubida, tenant_id: str = Depends(requiere_sesion_tenant())):
     try:
         return subir_delta(tenant_id, data.model_dump())
     except _ErrorSync as e:
@@ -40,7 +41,7 @@ def subir(data: SolicitudSubida, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.get("/bajar")
-def bajar(desde: str | None = None, tenant_id: str = Depends(get_tenant_id)):
+def bajar(desde: str | None = None, tenant_id: str = Depends(requiere_sesion_tenant())):
     try:
         return bajar_delta(tenant_id, desde)
     except _ErrorSync as e:
@@ -48,6 +49,6 @@ def bajar(desde: str | None = None, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.get("/log")
-def log(limite: int = 30, tenant_id: str = Depends(get_tenant_id)):
+def log(limite: int = 30, tenant_id: str = Depends(requiere_sesion_tenant())):
     """Auditoría de la sync: decisiones LWW y valores descartados."""
     return {"ok": True, "log": query_log(tenant_id, limite)}

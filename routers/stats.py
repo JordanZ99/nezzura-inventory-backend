@@ -10,7 +10,7 @@ from typing import Optional
 
 from database import stats
 from database.helpers import hoy_negocio, resolver_rango_q, ventana_ts_de_rango
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter(prefix="/stats", tags=["Estadísticas"])
@@ -53,7 +53,7 @@ def resumen(
     hasta: Optional[str] = None,
     todo: bool = False,
     limite_top: int = 10,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """KPIs del período calculados en SQL (respuestas, no renglones)."""
     limite_top = max(1, min(limite_top, _LIMITE_TOP_MAX))
@@ -68,7 +68,7 @@ def serie(
     hasta: Optional[str] = None,
     todo: bool = False,
     granularidad: str = "auto",
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """Serie temporal en cubos (día/semana/mes) para las gráficas: la granularidad
     'auto' mantiene las gráficas fluidas sin importar la edad del negocio."""
@@ -83,7 +83,7 @@ def productos_agregados(
     desde: Optional[str] = None,
     hasta: Optional[str] = None,
     todo: bool = False,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """Totales por producto del período (un renglón por producto vendido)."""
     d, h = _rango_o_todo(tenant_id, desde, hasta, todo)
@@ -97,7 +97,7 @@ def ventas_de_producto(
     desde: Optional[str] = None,
     hasta: Optional[str] = None,
     todo: bool = False,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """Renglones de venta de UN producto en el período (modal de detalle)."""
     d, h = _rango_o_todo(tenant_id, desde, hasta, todo)
@@ -111,7 +111,7 @@ def resumen_clientes(
     hasta: Optional[str] = None,
     todo: bool = False,
     granularidad: str = "auto",
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """KPIs de la cartera de clientes + programa de puntos (tab "Clientes"):
     incluye sala de honor (top_clientes) y serie temporal de cómo influye en

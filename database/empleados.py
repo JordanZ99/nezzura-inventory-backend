@@ -14,8 +14,10 @@
 # requirements.txt no trae una librería de hashing y agregar una dependencia
 # solo para esto no se justifica: hashlib.pbkdf2_hmac es estándar, con sal
 # aleatoria por empleado y comparación en tiempo constante (hmac.compare_digest).
-# El PIN es corto (4-6 dígitos) por usabilidad en la tablet; el hash lento es
-# la única defensa real si alguien obtiene la base.
+# El PIN nuevo es corto (exactamente 6 dígitos) por usabilidad en la tablet;
+# los PIN legacy de 4–5 dígitos siguen validando hasta que se cambian. El hash
+# lento es la única defensa real si alguien obtiene la base; el lockout de
+# intentos (migración 094) frena la fuerza bruta en línea.
 # ==============================================================================
 
 import hashlib
@@ -27,9 +29,22 @@ import psycopg2.extras
 
 from database.conexion import get_conn, release_conn, query
 from database import roles as roles_db
+from database import sesiones_empleado as sesiones_db
 
 
 _ITERACIONES = 120_000
+
+# Fuerza bruta de PIN (migración 094): 5 fallos → 1 min, 10 → 5 min,
+# 15+ → 15 min. Un login correcto resetea el contador.
+def _minutos_bloqueo(intentos: int) -> int | None:
+    """Minutos de bloqueo al alcanzar un umbral de intentos fallidos."""
+    if intentos >= 15:
+        return 15
+    if intentos == 10:
+        return 5
+    if intentos == 5:
+        return 1
+    return None
 
 
 def _hash_pin(pin: str) -> str:
@@ -54,10 +69,29 @@ def _verificar_hash(pin: str, almacenado: str) -> bool:
 
 
 def _validar_pin(pin: str) -> str | None:
+    """PIN nuevos (alta o cambio): exactamente 6 dígitos (migración 094).
+    Los PIN existentes de 4–5 dígitos siguen validando hasta que se cambien."""
     pin = (pin or "").strip()
-    if not pin.isdigit() or not (4 <= len(pin) <= 6):
-        return "El PIN debe tener entre 4 y 6 dígitos"
+    if not pin.isdigit() or len(pin) != 6:
+        return "El PIN debe tener exactamente 6 dígitos"
     return None
+
+
+def _actor_es_propietario(actor: dict | None) -> bool:
+    """Sin actor (llamadas internas/legacy) o con es_propietario = dueño."""
+    return actor is None or bool(actor.get("es_propietario"))
+
+
+def _subconjunto_permisos(permisos_nuevos, actor: dict | None) -> bool:
+    """¿El actor tiene todos los permisos activos de `permisos_nuevos`?"""
+    if _actor_es_propietario(actor):
+        return True
+    try:
+        norm, _ = roles_db.normalizar_permisos(permisos_nuevos or {})
+    except Exception:
+        norm = {}
+    actor_perm = (actor or {}).get("permisos") or {}
+    return all(bool(actor_perm.get(k)) for k, v in (norm or {}).items() if v)
 
 
 def _es_uuid(valor: str | None) -> bool:
@@ -129,6 +163,36 @@ def listar_empleados(tenant_id: str) -> list[dict]:
     return [_fila_publica(f) for f in filas]
 
 
+def listar_empleados_login(tenant_id: str) -> dict:
+    """Nómina mínima para la pantalla de login (solo JWT, sin sesión aún).
+
+    No expone permisos ni datos sensibles: solo quién puede entrar. Los
+    inactivos no aparecen; el dueño se ordena al final para que el personal
+    operativo quede primero en la tablet.
+    """
+    roles_db.asegurar_roles(tenant_id)
+    filas = query(
+        "SELECT e.id, e.nombre, r.nombre AS rol_nombre, r.es_propietario "
+        "FROM empleados e "
+        "LEFT JOIN roles_tenant r ON r.id = e.rol_id AND r.tenant_id = e.tenant_id "
+        "WHERE e.tenant_id = %s AND e.activo = true "
+        "ORDER BY r.es_propietario ASC NULLS FIRST, LOWER(e.nombre) ASC",
+        (tenant_id,),
+    )
+    return {
+        "hay_empleados": len(filas) > 0,
+        "empleados": [
+            {
+                "id": str(f["id"]),
+                "nombre": f["nombre"],
+                "rol_nombre": f.get("rol_nombre"),
+                "es_propietario": bool(f.get("es_propietario")),
+            }
+            for f in filas
+        ],
+    }
+
+
 def _nombre_duplicado(conn, tenant_id: str, nombre: str, excluir_id: str | None = None) -> bool:
     cur = conn.cursor()
     if excluir_id:
@@ -152,7 +216,7 @@ def _resolver_rol(cur, tenant_id: str, rol_id: str | None = None,
         if not _es_uuid(str(rol_id)):
             return None, "El rol seleccionado no es válido"
         cur.execute(
-            "SELECT id, clave, nombre, es_propietario FROM roles_tenant "
+            "SELECT id, clave, nombre, es_propietario, permisos FROM roles_tenant "
             "WHERE id = %s::uuid AND tenant_id = %s",
             (str(rol_id), tenant_id),
         )
@@ -164,7 +228,7 @@ def _resolver_rol(cur, tenant_id: str, rol_id: str | None = None,
     clave = (rol_clave or "").strip().lower()
     if clave:
         cur.execute(
-            "SELECT id, clave, nombre, es_propietario FROM roles_tenant "
+            "SELECT id, clave, nombre, es_propietario, permisos FROM roles_tenant "
             "WHERE tenant_id = %s AND clave = %s",
             (tenant_id, clave),
         )
@@ -175,7 +239,7 @@ def _resolver_rol(cur, tenant_id: str, rol_id: str | None = None,
 
     # Sin rol explícito: primer rol no propietario (mesero/vendedor/cobrador).
     cur.execute(
-        "SELECT id, clave, nombre, es_propietario FROM roles_tenant "
+        "SELECT id, clave, nombre, es_propietario, permisos FROM roles_tenant "
         "WHERE tenant_id = %s AND es_propietario = false "
         "ORDER BY es_sistema DESC, creado_en ASC LIMIT 1",
         (tenant_id,),
@@ -183,7 +247,7 @@ def _resolver_rol(cur, tenant_id: str, rol_id: str | None = None,
     fila = cur.fetchone()
     if not fila:
         cur.execute(
-            "SELECT id, clave, nombre, es_propietario FROM roles_tenant "
+            "SELECT id, clave, nombre, es_propietario, permisos FROM roles_tenant "
             "WHERE tenant_id = %s ORDER BY es_propietario DESC, creado_en ASC LIMIT 1",
             (tenant_id,),
         )
@@ -218,6 +282,7 @@ def crear_empleado(
     pin: str,
     rol: str | None = None,
     rol_id: str | None = None,
+    actor: dict | None = None,
 ) -> dict:
     nombre = (nombre or "").strip()
     if not nombre:
@@ -240,6 +305,18 @@ def crear_empleado(
             if err:
                 conn.rollback()
                 return {"ok": False, "tipo": "validacion", "mensaje": err}
+
+            # Anti-escalamiento: un rol no propietario con permiso `empleados`
+            # no puede crear cuentas dueño ni con permisos que él no tenga.
+            if not _actor_es_propietario(actor):
+                if bool(rol_elegido["es_propietario"]):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes asignar el rol de dueño."}
+                if not _subconjunto_permisos(rol_elegido.get("permisos"), actor):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes crear un empleado con permisos que tú no tienes."}
 
             cur.execute("SELECT COUNT(*) AS c FROM empleados WHERE tenant_id = %s",
                         (tenant_id,))
@@ -282,6 +359,7 @@ def actualizar_empleado(
     rol: str | None = None,
     rol_id: str | None = None,
     activo: bool | None = None,
+    actor: dict | None = None,
 ) -> dict:
     roles_db.asegurar_roles(tenant_id)
     conn = get_conn()
@@ -290,7 +368,7 @@ def actualizar_empleado(
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                         (f"empleados:{tenant_id}",))
             cur.execute(
-                "SELECT e.id, e.rol_id, e.activo, e.pin_hash, r.es_propietario "
+                "SELECT e.id, e.rol_id, e.activo, e.pin_hash, r.es_propietario, r.permisos "
                 "FROM empleados e "
                 "LEFT JOIN roles_tenant r ON r.id = e.rol_id AND r.tenant_id = e.tenant_id "
                 "WHERE e.id = %s::uuid AND e.tenant_id = %s FOR UPDATE OF e",
@@ -301,6 +379,24 @@ def actualizar_empleado(
                 conn.rollback()
                 return {"ok": False, "tipo": "no_encontrado", "mensaje": "Empleado no encontrado"}
 
+            actor_es_dueno = _actor_es_propietario(actor)
+            hay_cambio_rol = rol_id is not None or (rol is not None and str(rol).strip() != "")
+            if not actor_es_dueno:
+                if bool(actual.get("es_propietario")):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes modificar la cuenta del dueño."}
+                if not _subconjunto_permisos(actual.get("permisos"), actor):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes gestionar un empleado con más permisos que los tuyos."}
+                actor_id = (actor or {}).get("empleado_id")
+                if hay_cambio_rol and actor_id and str(actor_id) == str(empleado_id):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes cambiar tu propio rol."}
+
+            revocar_sesiones = False
             campos: list[str] = []
             params: list = []
             if nombre is not None:
@@ -327,9 +423,13 @@ def actualizar_empleado(
                     return {"ok": False, "tipo": "validacion", "mensaje": error_pin}
                 campos.append("pin_hash = %s")
                 params.append(_hash_pin(str(pin).strip()))
+                # Un PIN nuevo limpia el lockout acumulado y revoca sesiones.
+                campos.append("pin_intentos = 0")
+                campos.append("pin_bloqueado_hasta = NULL")
+                revocar_sesiones = True
 
             nuevo_es_propietario = bool(actual.get("es_propietario"))
-            if rol_id is not None or (rol is not None and str(rol).strip() != ""):
+            if hay_cambio_rol:
                 rol_elegido, err = _resolver_rol(
                     cur, tenant_id,
                     rol_id=rol_id if rol_id is not None else None,
@@ -338,16 +438,28 @@ def actualizar_empleado(
                 if err:
                     conn.rollback()
                     return {"ok": False, "tipo": "validacion", "mensaje": err}
+                if not actor_es_dueno:
+                    if bool(rol_elegido["es_propietario"]):
+                        conn.rollback()
+                        return {"ok": False, "tipo": "permiso",
+                                "mensaje": "No puedes asignar el rol de dueño."}
+                    if not _subconjunto_permisos(rol_elegido.get("permisos"), actor):
+                        conn.rollback()
+                        return {"ok": False, "tipo": "permiso",
+                                "mensaje": "No puedes asignar un rol con permisos que tú no tienes."}
                 nuevo_es_propietario = bool(rol_elegido["es_propietario"])
                 campos.append("rol_id = %s")
                 params.append(rol_elegido["id"])
                 campos.append("rol = %s")
                 params.append(rol_elegido["clave"])
+                revocar_sesiones = True
 
             nuevo_activo = bool(actual["activo"]) if activo is None else bool(activo)
             if activo is not None:
                 campos.append("activo = %s")
                 params.append(nuevo_activo)
+                if not nuevo_activo:
+                    revocar_sesiones = True
 
             era_dueno_activo = bool(actual["activo"]) and bool(actual.get("es_propietario"))
             sigue_siendo_dueno_activo = nuevo_activo and nuevo_es_propietario
@@ -366,6 +478,14 @@ def actualizar_empleado(
                     "WHERE id = %s::uuid AND tenant_id = %s",
                     tuple(params),
                 )
+            if revocar_sesiones:
+                # Cambio de PIN/rol o baja: las sesiones abiertas dejan de valer
+                # en el siguiente request (revocación inmediata).
+                cur.execute(
+                    "UPDATE sesiones_empleado SET revocado_en = now() "
+                    "WHERE empleado_id = %s::uuid AND tenant_id = %s AND revocado_en IS NULL",
+                    (empleado_id, tenant_id),
+                )
             cur.execute(f"{_SELECT_EMPLEADO} WHERE e.id = %s::uuid AND e.tenant_id = %s",
                         (empleado_id, tenant_id))
             fila = cur.fetchone()
@@ -378,7 +498,8 @@ def actualizar_empleado(
         release_conn(conn)
 
 
-def eliminar_empleado(empleado_id: str, tenant_id: str) -> dict:
+def eliminar_empleado(empleado_id: str, tenant_id: str,
+                      actor: dict | None = None) -> dict:
     roles_db.asegurar_roles(tenant_id)
     conn = get_conn()
     try:
@@ -386,7 +507,7 @@ def eliminar_empleado(empleado_id: str, tenant_id: str) -> dict:
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                         (f"empleados:{tenant_id}",))
             cur.execute(
-                "SELECT e.id, e.activo, r.es_propietario "
+                "SELECT e.id, e.activo, r.es_propietario, r.permisos "
                 "FROM empleados e "
                 "LEFT JOIN roles_tenant r ON r.id = e.rol_id AND r.tenant_id = e.tenant_id "
                 "WHERE e.id = %s::uuid AND e.tenant_id = %s FOR UPDATE OF e",
@@ -396,6 +517,15 @@ def eliminar_empleado(empleado_id: str, tenant_id: str) -> dict:
             if not actual:
                 conn.rollback()
                 return {"ok": False, "tipo": "no_encontrado", "mensaje": "Empleado no encontrado"}
+            if not _actor_es_propietario(actor):
+                if bool(actual.get("es_propietario")):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes eliminar la cuenta del dueño."}
+                if not _subconjunto_permisos(actual.get("permisos"), actor):
+                    conn.rollback()
+                    return {"ok": False, "tipo": "permiso",
+                            "mensaje": "No puedes gestionar un empleado con más permisos que los tuyos."}
             if bool(actual["activo"]) and bool(actual.get("es_propietario")):
                 if _contar_otros_duenos_activos(cur, tenant_id, excluir_id=empleado_id) == 0:
                     conn.rollback()
@@ -419,8 +549,12 @@ def eliminar_empleado(empleado_id: str, tenant_id: str) -> dict:
 def verificar_empleado(empleado_id: str, tenant_id: str, pin: str) -> dict:
     """
     Login de empleado sobre una tablet ya autenticada como el negocio.
-    Devuelve el empleado SIN pin_hash + snapshot de su rol (permisos,
-    interfaz, inicio) si el PIN es correcto; si está inactivo, se rechaza
+
+    Valida el PIN contra el hash PBKDF2 con lockout por intentos fallidos
+    (migración 094) y, si es correcto, emite una sesión opaca en
+    `sesiones_empleado` (token aleatorio; en BD solo el SHA-256). Devuelve el
+    empleado SIN pin_hash + snapshot de su rol (permisos, interfaz, inicio) +
+    `sesion_token`, `expira_en`, `sesion_horas`. Si está inactivo se rechaza
     igual que un PIN incorrecto.
     """
     pin = (pin or "").strip()
@@ -428,22 +562,78 @@ def verificar_empleado(empleado_id: str, tenant_id: str, pin: str) -> dict:
         return {"ok": False, "tipo": "validacion", "mensaje": "Captura tu PIN"}
 
     roles_db.asegurar_roles(tenant_id)
-    filas = query(
-        f"{_SELECT_EMPLEADO} WHERE e.id = %s::uuid AND e.tenant_id = %s",
-        (empleado_id, tenant_id),
-    )
-    if not filas:
-        return {"ok": False, "tipo": "auth", "mensaje": "Empleado no encontrado"}
-    fila = filas[0]
-    if not fila["activo"]:
-        return {"ok": False, "tipo": "auth", "mensaje": "Ese empleado está desactivado"}
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT e.id, e.nombre, e.rol_id, e.activo, e.creado_en, e.pin_hash, "
+                "       e.pin_intentos, e.pin_bloqueado_hasta, now() AS ahora, "
+                "       r.clave AS rol_clave, r.nombre AS rol_nombre, "
+                "       r.es_propietario, r.permisos, r.interfaz, r.inicio "
+                "FROM empleados e "
+                "LEFT JOIN roles_tenant r ON r.id = e.rol_id AND r.tenant_id = e.tenant_id "
+                "WHERE e.id = %s::uuid AND e.tenant_id = %s FOR UPDATE OF e",
+                (empleado_id, tenant_id),
+            )
+            fila = cur.fetchone()
+            if not fila:
+                conn.rollback()
+                return {"ok": False, "tipo": "auth", "mensaje": "Empleado no encontrado"}
+            if not fila["activo"]:
+                conn.rollback()
+                return {"ok": False, "tipo": "auth", "mensaje": "Ese empleado está desactivado"}
 
-    # El pin_hash no vive en la consulta pública: se lee aparte solo aquí.
-    hashes = query(
-        "SELECT pin_hash FROM empleados WHERE id = %s::uuid AND tenant_id = %s",
-        (empleado_id, tenant_id),
-    )
-    if not hashes or not _verificar_hash(pin, hashes[0]["pin_hash"]):
-        return {"ok": False, "tipo": "auth", "mensaje": "PIN incorrecto"}
+            ahora = fila.get("ahora")
+            bloqueado_hasta = fila.get("pin_bloqueado_hasta")
+            if bloqueado_hasta and ahora and bloqueado_hasta > ahora:
+                restante = int((bloqueado_hasta - ahora).total_seconds())
+                minutos = max(1, (restante + 59) // 60)
+                conn.rollback()
+                return {
+                    "ok": False, "tipo": "auth",
+                    "mensaje": f"Demasiados intentos fallidos. Intenta de nuevo en {minutos} minuto(s).",
+                    "segundos_restantes": restante,
+                }
 
-    return {"ok": True, "empleado": _fila_publica_verificacion(fila)}
+            if not _verificar_hash(pin, fila.get("pin_hash") or ""):
+                intentos = int(fila.get("pin_intentos") or 0) + 1
+                minutos_bloqueo = _minutos_bloqueo(intentos)
+                campos = ["pin_intentos = %s"]
+                params: list = [intentos]
+                if minutos_bloqueo:
+                    campos.append("pin_bloqueado_hasta = now() + make_interval(mins => %s)")
+                    params.append(minutos_bloqueo)
+                params.extend([empleado_id, tenant_id])
+                cur.execute(
+                    f"UPDATE empleados SET {', '.join(campos)} "
+                    "WHERE id = %s::uuid AND tenant_id = %s",
+                    tuple(params),
+                )
+                conn.commit()
+                mensaje = "PIN incorrecto"
+                if minutos_bloqueo:
+                    mensaje = (f"PIN incorrecto. Demasiados intentos: "
+                               f"espera {minutos_bloqueo} minuto(s).")
+                return {"ok": False, "tipo": "auth", "mensaje": mensaje}
+
+            # Login correcto: limpia el lockout acumulado.
+            cur.execute(
+                "UPDATE empleados SET pin_intentos = 0, pin_bloqueado_hasta = NULL "
+                "WHERE id = %s::uuid AND tenant_id = %s",
+                (empleado_id, tenant_id),
+            )
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        return {"ok": False, "tipo": "error", "mensaje": f"Error al verificar el PIN: {str(e)}"}
+    finally:
+        release_conn(conn)
+
+    sesion = sesiones_db.crear_sesion(tenant_id, empleado_id)
+    return {
+        "ok": True,
+        "empleado": _fila_publica_verificacion(fila),
+        "sesion_token": sesion["sesion_token"],
+        "expira_en": sesion["expira_en"],
+        "sesion_horas": sesion["sesion_horas"],
+    }

@@ -11,7 +11,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from schemas.cobros import (
     AbonoEditar, AbonoNuevo, CobroActualizar, CobroExtraNuevo, CuotaActualizar, CuotaNueva,
     GenerarPeriodo,
@@ -34,7 +34,7 @@ def _revisar(resultado: dict, mensaje: str) -> dict:
 @router.get("/resumen")
 def resumen(
     periodo: str = Query(None, pattern=r"^\d{4}-\d{2}$"),
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("cobros")),
 ):
     """KPIs del dashboard financiero: pendiente total, aging (0-30/31-60/61-90/+90
     días de vencido), cobrado del periodo y deudores ordenados por saldo."""
@@ -42,7 +42,7 @@ def resumen(
 
 
 @router.post("/generar")
-def generar(data: GenerarPeriodo, tenant_id: str = Depends(get_tenant_id)):
+def generar(data: GenerarPeriodo, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Genera los cobros del periodo desde las cuotas activas. IDEMPOTENTE:
     el cobro cuota+mes que ya existe no se duplica."""
     resultado = db_cobros.generar_cobros(tenant_id, data.periodo)
@@ -53,14 +53,14 @@ def generar(data: GenerarPeriodo, tenant_id: str = Depends(get_tenant_id)):
 @router.get("/cuotas")
 def listar_cuotas(
     solo_activas: bool = False,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("cobros")),
 ):
     """Suscripciones mensuales del negocio (con nombre del cliente)."""
     return db_cobros.listar_cuotas(tenant_id, solo_activas=solo_activas)
 
 
 @router.post("/cuotas")
-def crear_cuota(data: CuotaNueva, tenant_id: str = Depends(get_tenant_id)):
+def crear_cuota(data: CuotaNueva, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     resultado = db_cobros.crear_cuota(
         tenant_id, data.cliente_id, data.concepto, data.monto,
         dia_cobro=data.dia_cobro, notas=data.notas,
@@ -72,7 +72,7 @@ def crear_cuota(data: CuotaNueva, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.patch("/cuotas/{cuota_id}")
-def actualizar_cuota(cuota_id: str, data: CuotaActualizar, tenant_id: str = Depends(get_tenant_id)):
+def actualizar_cuota(cuota_id: str, data: CuotaActualizar, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     resultado = db_cobros.actualizar_cuota(
         tenant_id, cuota_id,
         cliente_id=data.cliente_id, concepto=data.concepto, monto=data.monto,
@@ -85,7 +85,7 @@ def actualizar_cuota(cuota_id: str, data: CuotaActualizar, tenant_id: str = Depe
 
 
 @router.delete("/cuotas/{cuota_id}")
-def eliminar_cuota(cuota_id: str, tenant_id: str = Depends(get_tenant_id)):
+def eliminar_cuota(cuota_id: str, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Baja de la cuota: los cobros ya generados se conservan (cuota_id pasa a
     NULL por el ON DELETE SET NULL); el dinero histórico nunca se pierde."""
     resultado = db_cobros.eliminar_cuota(tenant_id, cuota_id)
@@ -100,7 +100,7 @@ def listar(
     periodo: str = Query(None, pattern=r"^\d{4}-\d{2}$"),
     cliente_id: str = None,
     solo_pendientes: bool = False,
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("cobros")),
 ):
     """Lista de cobros (incluye pagados). Con periodo: solo ese mes; con
     solo_pendientes: solo saldos abiertos (la cartera por cobrar)."""
@@ -111,7 +111,7 @@ def listar(
 
 
 @router.post("/")
-def crear_extra(data: CobroExtraNuevo, tenant_id: str = Depends(get_tenant_id)):
+def crear_extra(data: CobroExtraNuevo, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Alta de un trabajo puntual (dev/consultoría/extra) con plan de pagos
     opcional. Los cobros mensuales se generan con POST /cobros/generar."""
     resultado = db_cobros.crear_cobro_extra(
@@ -123,7 +123,7 @@ def crear_extra(data: CobroExtraNuevo, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.get("/{cobro_id}")
-def obtener(cobro_id: str, tenant_id: str = Depends(get_tenant_id)):
+def obtener(cobro_id: str, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Detalle de un cobro (datos, abonos y estado derivado)."""
     filas = db_cobros.listar_cobros(tenant_id)
     cobro = next((c for c in filas if c["id"] == cobro_id), None)
@@ -133,7 +133,7 @@ def obtener(cobro_id: str, tenant_id: str = Depends(get_tenant_id)):
 
 
 @router.patch("/{cobro_id}")
-def actualizar(cobro_id: str, data: CobroActualizar, tenant_id: str = Depends(get_tenant_id)):
+def actualizar(cobro_id: str, data: CobroActualizar, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Edita concepto/monto/vencimiento/programa/notas. El dinero (`pagos`)
     entra SOLO por POST /{id}/pagos y se corrige con DELETE /{id}/pagos/{indice}."""
     resultado = db_cobros.actualizar_cobro(
@@ -146,14 +146,14 @@ def actualizar(cobro_id: str, data: CobroActualizar, tenant_id: str = Depends(ge
 
 
 @router.delete("/{cobro_id}")
-def eliminar(cobro_id: str, tenant_id: str = Depends(get_tenant_id)):
+def eliminar(cobro_id: str, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     resultado = db_cobros.eliminar_cobro(tenant_id, cobro_id)
     _revisar(resultado, "Cobro no encontrado")
     return resultado
 
 
 @router.post("/{cobro_id}/pagos")
-def abonar(cobro_id: str, data: AbonoNuevo, tenant_id: str = Depends(get_tenant_id)):
+def abonar(cobro_id: str, data: AbonoNuevo, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Registra un abono (parcial o total) y recalcula saldo/estado al vuelo.
     Con cascada=true y cobro de cuenta: el excedente se reparte a los
     siguientes cobros pendientes de la misma cuota (mig 081)."""
@@ -166,7 +166,7 @@ def abonar(cobro_id: str, data: AbonoNuevo, tenant_id: str = Depends(get_tenant_
 
 
 @router.patch("/{cobro_id}/pagos/{indice}")
-def editar_abono(cobro_id: str, indice: int, data: AbonoEditar, tenant_id: str = Depends(get_tenant_id)):
+def editar_abono(cobro_id: str, indice: int, data: AbonoEditar, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Corrige un abono EN SU POSICIÓN del ledger (monto/metodo/fecha);
     None = conservar el valor actual del abono."""
     resultado = db_cobros.editar_pago(
@@ -177,7 +177,7 @@ def editar_abono(cobro_id: str, indice: int, data: AbonoEditar, tenant_id: str =
 
 
 @router.delete("/{cobro_id}/pagos/{indice}")
-def quitar_abono(cobro_id: str, indice: int, tenant_id: str = Depends(get_tenant_id)):
+def quitar_abono(cobro_id: str, indice: int, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Corrección de errores: quita un abono por posición (0-indexed)."""
     resultado = db_cobros.quitar_pago(tenant_id, cobro_id, indice)
     _revisar(resultado, "Error al quitar el abono")
@@ -185,7 +185,7 @@ def quitar_abono(cobro_id: str, indice: int, tenant_id: str = Depends(get_tenant
 
 
 @router.post("/{cobro_id}/moratorios")
-def cargar_moratorios(cobro_id: str, tenant_id: str = Depends(get_tenant_id)):
+def cargar_moratorios(cobro_id: str, tenant_id: str = Depends(requiere_permiso_tenant("cobros"))):
     """Mig 079: materializa el interés moratorio derivado del cobro en un cobro
     extra "Intereses moratorios — ..." (vence hoy). El monto queda registrado
     en interes_cargado del cobro original para no derivarlo dos veces."""

@@ -7,14 +7,14 @@
 
 from fastapi import APIRouter, Depends
 
-from dependencies import get_tenant_id
+from dependencies import requiere_sesion_tenant
 from database.trafico import obtener_uso_trafico
 
 router = APIRouter(prefix="/trafico", tags=["Tráfico"])
 
 
 @router.get("/uso")
-def obtener_uso(tenant_id: str = Depends(get_tenant_id)):
+def obtener_uso(tenant_id: str = Depends(requiere_sesion_tenant())):
     """Uso de la ventana actual por bucket (API, MCP, catálogo) y totales.
     Límites uniformes para todos los planes; la UI muestra avisos al 80/95 %."""
     return obtener_uso_trafico(tenant_id)

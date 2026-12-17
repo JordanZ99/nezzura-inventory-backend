@@ -9,7 +9,7 @@
 from fastapi import APIRouter, Query, Depends
 from typing import Optional
 
-from dependencies import get_tenant_id
+from dependencies import requiere_permiso_tenant
 from database.actividad import get_actividad
 
 router = APIRouter(prefix="/actividad", tags=["Actividad"])
@@ -25,7 +25,7 @@ def listar_actividad(
     texto: Optional[str] = Query(None, description="Búsqueda en el resumen"),
     desde: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     hasta: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    tenant_id: str = Depends(get_tenant_id),
+    tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
     """Feed paginado del historial. Fechas de inicio/fin en la zona horaria
     del negocio (días). Las fechas de inicio/fin son inclusivas."""
