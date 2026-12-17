@@ -17,7 +17,7 @@
 # ==============================================================================
 
 import uuid
-from database.conexion import query, execute, get_conn, release_conn
+from database.conexion import query, get_conn, release_conn
 from database.helpers import _q, _e, _obtener_categorias_subquery, _sincronizar_categorias, ahora_negocio, _parsear_ts
 from database.movimientos import registrar_movimiento_inventario
 
@@ -113,128 +113,149 @@ def agregar_lote(
         tipo = "stock"
     costo_srv = float(costo_servicio or 0)
     precio_srv = float(precio_servicio or 0)
-    # ¿El producto ya existía? Las categorías solo se sincronizan al CREAR un
-    # producto nuevo; en un restock de un producto existente NO se tocan (el
-    # default ["General"] antes borraba las categorías en cada restock — bug).
-    producto_existia = bool(query(
-        "SELECT 1 FROM productos WHERE Producto = %s AND tenant_id = %s",
-        (producto, tenant_id)))
-    result = query("""
-        INSERT INTO productos (Producto, Descripcion, Imagen, Estado, tenant_id,
-                               codigo_interno, codigo_barras, ubicacion, sufijo_precio,
-                               fraccionable, tipo_producto, costo_servicio, precio_servicio)
-        VALUES (%s, %s, %s, 'Activo', %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT(Producto, tenant_id) DO UPDATE SET
-            -- El restock NO edita el producto: sin descripción nueva se conserva
-            -- la actual (antes EXCLUDED.Descripcion la blanqueaba — el endpoint
-            -- /restock nunca manda descripcion y cada restock la dejaba en '').
-            Descripcion = CASE WHEN EXCLUDED.Descripcion != ''
-                                 THEN EXCLUDED.Descripcion ELSE productos.Descripcion END,
-            Imagen = CASE WHEN EXCLUDED.Imagen != 'No hay foto'
-                         THEN EXCLUDED.Imagen ELSE productos.Imagen END,
-            codigo_interno = COALESCE(EXCLUDED.codigo_interno, productos.codigo_interno),
-            codigo_barras = COALESCE(EXCLUDED.codigo_barras, productos.codigo_barras),
-            ubicacion = COALESCE(EXCLUDED.ubicacion, productos.ubicacion),
-            sufijo_precio = CASE WHEN EXCLUDED.sufijo_precio != ''
-                                 THEN EXCLUDED.sufijo_precio ELSE productos.sufijo_precio END,
-            fraccionable = CASE WHEN EXCLUDED.fraccionable
-                                THEN EXCLUDED.fraccionable ELSE productos.fraccionable END,
-            -- El tipo NO se pisa en restock: se define al crear el producto
-            tipo_producto = productos.tipo_producto,
-            costo_servicio = CASE WHEN EXCLUDED.costo_servicio > 0
-                                  THEN EXCLUDED.costo_servicio ELSE productos.costo_servicio END,
-            precio_servicio = CASE WHEN EXCLUDED.precio_servicio > 0
-                                   THEN EXCLUDED.precio_servicio ELSE productos.precio_servicio END
-        RETURNING id
-    """, (producto, descripcion, imagen, tenant_id, codigo_interno, codigo_barras, ubicacion,
-          sufijo_limpio, bool(fraccionable), tipo, costo_srv, precio_srv))
+    # Todo corre en UNA sola transacción (una conexión): upsert del producto,
+    # categorías (si es nuevo) y lote + movimiento se confirman juntos o se
+    # revierten juntos. Antes cada paso hacía su propio commit: si el lote ya
+    # se había confirmado y fallaba un paso posterior, el error en pantalla
+    # invitaba a reintentar y el reintento sumaba el stock OTRA VEZ.
+    conn = get_conn()
+    try:
+        # ¿El producto ya existía? Las categorías solo se sincronizan al CREAR un
+        # producto nuevo; en un restock de un producto existente NO se tocan (el
+        # default ["General"] antes borraba las categorías en cada restock — bug).
+        producto_existia = bool(_q(conn,
+            "SELECT 1 FROM productos WHERE Producto = %s AND tenant_id = %s",
+            (producto, tenant_id)))
+        result = _q(conn, """
+            INSERT INTO productos (Producto, Descripcion, Imagen, Estado, tenant_id,
+                                   codigo_interno, codigo_barras, ubicacion, sufijo_precio,
+                                   fraccionable, tipo_producto, costo_servicio, precio_servicio)
+            VALUES (%s, %s, %s, 'Activo', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT(Producto, tenant_id) DO UPDATE SET
+                -- El restock NO edita el producto: sin descripción nueva se conserva
+                -- la actual (antes EXCLUDED.Descripcion la blanqueaba — el endpoint
+                -- /restock nunca manda descripcion y cada restock la dejaba en '').
+                Descripcion = CASE WHEN EXCLUDED.Descripcion != ''
+                                     THEN EXCLUDED.Descripcion ELSE productos.Descripcion END,
+                Imagen = CASE WHEN EXCLUDED.Imagen != 'No hay foto'
+                             THEN EXCLUDED.Imagen ELSE productos.Imagen END,
+                codigo_interno = COALESCE(EXCLUDED.codigo_interno, productos.codigo_interno),
+                codigo_barras = COALESCE(EXCLUDED.codigo_barras, productos.codigo_barras),
+                ubicacion = COALESCE(EXCLUDED.ubicacion, productos.ubicacion),
+                sufijo_precio = CASE WHEN EXCLUDED.sufijo_precio != ''
+                                     THEN EXCLUDED.sufijo_precio ELSE productos.sufijo_precio END,
+                fraccionable = CASE WHEN EXCLUDED.fraccionable
+                                    THEN EXCLUDED.fraccionable ELSE productos.fraccionable END,
+                -- El tipo NO se pisa en restock: se define al crear el producto
+                tipo_producto = productos.tipo_producto,
+                costo_servicio = CASE WHEN EXCLUDED.costo_servicio > 0
+                                      THEN EXCLUDED.costo_servicio ELSE productos.costo_servicio END,
+                precio_servicio = CASE WHEN EXCLUDED.precio_servicio > 0
+                                       THEN EXCLUDED.precio_servicio ELSE productos.precio_servicio END
+            RETURNING id
+        """, (producto, descripcion, imagen, tenant_id, codigo_interno, codigo_barras, ubicacion,
+              sufijo_limpio, bool(fraccionable), tipo, costo_srv, precio_srv))
 
-    product_id = result[0]["id"]
+        product_id = result[0]["id"]
 
-    # Sincronizar categorías SOLO si el producto es nuevo: el restock de un
-    # producto existente conserva las categorías que ya tenía (evita que el
-    # default ["General"] las borre en cada restock).
-    if not producto_existia:
-        _sincronizar_categorias(product_id, categoria, tenant_id)
+        # Sincronizar categorías SOLO si el producto es nuevo: el restock de un
+        # producto existente conserva las categorías que ya tenía (evita que el
+        # default ["General"] las borre en cada restock).
+        if not producto_existia:
+            _sincronizar_categorias(product_id, categoria, tenant_id, conn=conn)
 
-    # ── Servicio/Compuesto: no tienen inventario propio → no se crea lote ──
-    if tipo == "servicio":
-        return {"accion": "servicio_creado", "producto": producto}
-    if tipo == "compuesto":
-        return {"accion": "compuesto_creado", "producto": producto}
+        # ── Servicio/Compuesto: no tienen inventario propio → no se crea lote ──
+        if tipo == "servicio":
+            conn.commit()
+            return {"accion": "servicio_creado", "producto": producto}
+        if tipo == "compuesto":
+            conn.commit()
+            return {"accion": "compuesto_creado", "producto": producto}
 
-    # ── Variaciones ──
-    # Si el producto tiene variaciones, TODO lote DEBE pertenecer a una
-    # variación concreta (cada variación lleva su propio inventario). Si no
-    # tiene variaciones, no se permiten lotes ligados a una variación.
-    vnombre = (variacion or "").strip()
-    variacion_id = None
-    tiene_variaciones = query(
-        "SELECT 1 FROM producto_variaciones v "
-        "JOIN productos p ON p.id = v.producto_id "
-        "WHERE p.Producto = %s AND p.tenant_id = %s LIMIT 1",
-        (producto, tenant_id)
-    )
-    if tiene_variaciones:
-        if not vnombre:
+        # ── Variaciones ──
+        # Si el producto tiene variaciones, TODO lote DEBE pertenecer a una
+        # variación concreta (cada variación lleva su propio inventario). Si no
+        # tiene variaciones, no se permiten lotes ligados a una variación.
+        vnombre = (variacion or "").strip()
+        variacion_id = None
+        tiene_variaciones = _q(conn,
+            "SELECT 1 FROM producto_variaciones v "
+            "JOIN productos p ON p.id = v.producto_id "
+            "WHERE p.Producto = %s AND p.tenant_id = %s LIMIT 1",
+            (producto, tenant_id)
+        )
+        if tiene_variaciones:
+            if not vnombre:
+                # Validación fallida: se revierte también el upsert del producto
+                # (si no existía, no debe quedar un producto fantasma).
+                conn.rollback()
+                return {"ok": False, "tipo": "validacion",
+                        "mensaje": "Este producto tiene variaciones: indica a cuál variación llegó el stock."}
+            var_row = _q(conn, """
+                SELECT v.id FROM producto_variaciones v
+                JOIN productos p ON p.id = v.producto_id
+                WHERE p.Producto = %s AND v.nombre = %s AND v.tenant_id = %s
+            """, (producto, vnombre, tenant_id))
+            if not var_row:
+                conn.rollback()
+                return {"ok": False, "tipo": "validacion",
+                        "mensaje": f"La variación '{vnombre}' no existe para este producto."}
+            variacion_id = var_row[0]["id"]
+        elif vnombre:
+            conn.rollback()
             return {"ok": False, "tipo": "validacion",
-                    "mensaje": "Este producto tiene variaciones: indica a cuál variación llegó el stock."}
-        var_row = query("""
-            SELECT v.id FROM producto_variaciones v
-            JOIN productos p ON p.id = v.producto_id
-            WHERE p.Producto = %s AND v.nombre = %s AND v.tenant_id = %s
-        """, (producto, vnombre, tenant_id))
-        if not var_row:
-            return {"ok": False, "tipo": "validacion",
-                    "mensaje": f"La variación '{vnombre}' no existe para este producto."}
-        variacion_id = var_row[0]["id"]
-    elif vnombre:
-        return {"ok": False, "tipo": "validacion",
-                "mensaje": "Este producto no tiene variaciones: quita la variación o créala primero en Editar producto."}
+                    "mensaje": "Este producto no tiene variaciones: quita la variación o créala primero en Editar producto."}
 
-    # Buscar lote existente con mismo costo, precio y VARIACIÓN.
-    # Si la etiqueta nueva está vacía, se fusiona con cualquiera (comportamiento
-    # actual); si trae etiqueta, solo se fusiona con un lote de la MISMA
-    # presentación — si no hay match, se crea un lote nuevo con su etiqueta
-    # (evita que la etiqueta se pierda al restockear al mismo precio).
-    existente = query("""
-        SELECT id_lote FROM lotes
-        WHERE producto_id=%s AND Costo=%s AND Precio_Venta=%s AND Estado='Activo' AND tenant_id = %s
-          AND (%s = '' OR COALESCE(etiqueta, '') = %s)
-          AND variacion_id IS NOT DISTINCT FROM %s
-        LIMIT 1
-    """, (product_id, costo, precio_venta, tenant_id, etiqueta_limpia, etiqueta_limpia, variacion_id))
+        # Buscar lote existente con mismo costo, precio y VARIACIÓN.
+        # Si la etiqueta nueva está vacía, se fusiona con cualquiera (comportamiento
+        # actual); si trae etiqueta, solo se fusiona con un lote de la MISMA
+        # presentación — si no hay match, se crea un lote nuevo con su etiqueta
+        # (evita que la etiqueta se pierda al restockear al mismo precio).
+        existente = _q(conn, """
+            SELECT id_lote FROM lotes
+            WHERE producto_id=%s AND Costo=%s AND Precio_Venta=%s AND Estado='Activo' AND tenant_id = %s
+              AND (%s = '' OR COALESCE(etiqueta, '') = %s)
+              AND variacion_id IS NOT DISTINCT FROM %s
+            LIMIT 1
+        """, (product_id, costo, precio_venta, tenant_id, etiqueta_limpia, etiqueta_limpia, variacion_id))
 
-    if existente:
-        execute(
-            "UPDATE lotes SET Stock_Lote = Stock_Lote + %s WHERE ID_Lote = %s AND tenant_id = %s",
-            (stock, existente[0]["id_lote"], tenant_id)
-        )
-        registrar_movimiento_inventario(
-            tenant_id, producto, "entrada", "restock", stock,
-            id_lote=existente[0]["id_lote"], conn=None,
-            referencia_id=referencia_id or None, concepto=concepto,
-        )
-        return {
-            "accion": "stock_sumado",
-            "producto": producto,
-            "cantidad": stock,
-            "id_lote": existente[0]["id_lote"],
-        }
-    else:
-        id_lote = str(uuid.uuid4())[:12]
-        fecha   = str(ahora_negocio(tenant_id))
-        execute("""
-            INSERT INTO lotes (ID_Lote, Producto, producto_id, Costo, Precio_Venta,
-                               Stock_Lote, Fecha_Entrada, fecha_entrada_ts, Estado, tenant_id, etiqueta, variacion_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s, %s, %s)
-        """, (id_lote, producto, product_id, costo, precio_venta, stock, fecha, _parsear_ts(fecha), tenant_id, etiqueta_limpia, variacion_id))
-        registrar_movimiento_inventario(
-            tenant_id, producto, "entrada", "restock", stock,
-            id_lote=id_lote, conn=None,
-            referencia_id=referencia_id or None, concepto=concepto,
-        )
-        return {"accion": "lote_creado", "producto": producto, "id_lote": id_lote}
+        if existente:
+            _e(conn,
+                "UPDATE lotes SET Stock_Lote = Stock_Lote + %s WHERE ID_Lote = %s AND tenant_id = %s",
+                (stock, existente[0]["id_lote"], tenant_id)
+            )
+            registrar_movimiento_inventario(
+                tenant_id, producto, "entrada", "restock", stock,
+                id_lote=existente[0]["id_lote"], conn=conn,
+                referencia_id=referencia_id or None, concepto=concepto,
+            )
+            conn.commit()
+            return {
+                "accion": "stock_sumado",
+                "producto": producto,
+                "cantidad": stock,
+                "id_lote": existente[0]["id_lote"],
+            }
+        else:
+            id_lote = str(uuid.uuid4())[:12]
+            fecha   = str(ahora_negocio(tenant_id))
+            _e(conn, """
+                INSERT INTO lotes (ID_Lote, Producto, producto_id, Costo, Precio_Venta,
+                                   Stock_Lote, Fecha_Entrada, fecha_entrada_ts, Estado, tenant_id, etiqueta, variacion_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s, %s, %s)
+            """, (id_lote, producto, product_id, costo, precio_venta, stock, fecha, _parsear_ts(fecha), tenant_id, etiqueta_limpia, variacion_id))
+            registrar_movimiento_inventario(
+                tenant_id, producto, "entrada", "restock", stock,
+                id_lote=id_lote, conn=conn,
+                referencia_id=referencia_id or None, concepto=concepto,
+            )
+            conn.commit()
+            return {"accion": "lote_creado", "producto": producto, "id_lote": id_lote}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_conn(conn)
 
 
 def actualizar_lote(id_lote: str, costo: float, precio_venta: float, stock: float, tenant_id: str, etiqueta: str | None = None, variacion: str | None = None) -> dict:

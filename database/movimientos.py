@@ -49,8 +49,16 @@ def registrar_movimiento_inventario(
     Escribe un renglón del libro. `cantidad` lleva signo: + entra, − sale.
     `id_lote` resuelve automáticamente producto_id, variación y el stock
     resultante del lote (subconsultas sobre el lote ya actualizado).
-    Nunca lanza: el historial no debe romper la operación de negocio que
-    está registrando. Si el lote referenciado no existe, no se escribe nada.
+    No lanza excepción: el historial no debe romper la operación de negocio
+    que está registrando. Si el lote referenciado no existe, no se escribe nada.
+
+    OJO con `conn`: la función traga la excepción, pero si el INSERT falla
+    PostgreSQL deja ABORTADA la transacción del caller (aunque la excepción
+    no salga de aquí). En las operaciones atómicas (lotes/variaciones) eso
+    equivale a fail-closed: el rollback revierte también la escritura de
+    negocio. Es deliberado: un hueco silencioso en el stock es peor que un
+    error visible. Sin `conn` (conexión propia) el fallo solo pierde el
+    renglón del historial y el negocio sigue.
     """
     if not _tabla_existe(conn):
         return

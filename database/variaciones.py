@@ -10,8 +10,8 @@
 
 import uuid
 from psycopg2.errors import UniqueViolation
-from database.conexion import query, execute
-from database.helpers import _resolver_producto_id, ahora_negocio, _parsear_ts
+from database.conexion import query, get_conn, release_conn
+from database.helpers import _resolver_producto_id, ahora_negocio, _parsear_ts, _q, _e
 from database.movimientos import registrar_movimiento_inventario
 from database.actividad import registrar_actividad
 from database.imagenes import borrar_imagen_cloudinary
@@ -93,46 +93,66 @@ def crear_variacion(producto: str, nombre: str, precio: float, tenant_id: str, f
     nombre = (nombre or "").strip()
     if not nombre:
         return {"ok": False, "mensaje": "El nombre de la variación es obligatorio"}
-    pid = _resolver_producto_id(producto, tenant_id)
-    if not pid:
-        return {"ok": False, "mensaje": "Producto no encontrado"}
-    try:
-        result = query("""
-            INSERT INTO producto_variaciones (producto_id, nombre, precio, tenant_id, foto, tamano_cm)
-            VALUES (%s, %s, %s, %s, %s, %s)
-            RETURNING id, nombre, precio, foto, tamano_cm
-        """, (pid, nombre, float(precio or 0), tenant_id, foto or "",
-              tamano_cm if tamano_cm is not None else None))
-    except UniqueViolation:
-        return {"ok": False, "mensaje": "Ya existe una variación con ese nombre"}
-    if not result:
-        return {"ok": False, "mensaje": "Ya existe una variación con ese nombre"}
-    v = result[0]
 
-    # Lote inicial de la variación (espejo del ALTA): solo si trae stock y el
-    # producto es de tipo stock.
-    stock_final = 0
-    if float(stock_inicial or 0) > 0:
-        tipo_row = query(
-            "SELECT tipo_producto FROM productos WHERE id = %s AND tenant_id = %s",
-            (pid, tenant_id))
-        es_stock = (tipo_row[0].get("tipo_producto") or "stock") == "stock" if tipo_row else True
-        if es_stock:
-            stock_final = float(stock_inicial)
-            costo_lote = float(costo or 0) or 0
-            fecha_var = str(ahora_negocio(tenant_id))
-            id_lote_var = str(uuid.uuid4())[:12]
-            execute("""
-                INSERT INTO lotes (ID_Lote, Producto, producto_id, Costo, Precio_Venta,
-                                   Stock_Lote, Fecha_Entrada, fecha_entrada_ts, Estado, tenant_id, variacion_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s, %s)
-            """, (id_lote_var, producto, pid, costo_lote, float(precio or 0),
-                  stock_final, fecha_var, _parsear_ts(fecha_var), tenant_id, v["id"]))
-            registrar_movimiento_inventario(
-                tenant_id, producto, "entrada", "restock", stock_final,
-                id_lote=id_lote_var, conn=None,
-            )
-    # Registro de actividad (062): alta de variación.
+    # Variación + lote inicial + movimiento en UNA transacción: antes el
+    # INSERT de la variación committeaba solo y un fallo al crear el lote
+    # dejaba la variación sin stock y el reintento chocaba con "ya existe".
+    conn = get_conn()
+    try:
+        pid_row = _q(conn,
+            "SELECT id FROM productos WHERE Producto = %s AND tenant_id = %s",
+            (producto, tenant_id))
+        pid = pid_row[0]["id"] if pid_row else None
+        if not pid:
+            conn.rollback()
+            return {"ok": False, "mensaje": "Producto no encontrado"}
+        try:
+            result = _q(conn, """
+                INSERT INTO producto_variaciones (producto_id, nombre, precio, tenant_id, foto, tamano_cm)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, nombre, precio, foto, tamano_cm
+            """, (pid, nombre, float(precio or 0), tenant_id, foto or "",
+                  tamano_cm if tamano_cm is not None else None))
+        except UniqueViolation:
+            conn.rollback()
+            return {"ok": False, "mensaje": "Ya existe una variación con ese nombre"}
+        if not result:
+            conn.rollback()
+            return {"ok": False, "mensaje": "Ya existe una variación con ese nombre"}
+        v = result[0]
+
+        # Lote inicial de la variación (espejo del ALTA): solo si trae stock y el
+        # producto es de tipo stock.
+        stock_final = 0
+        if float(stock_inicial or 0) > 0:
+            tipo_row = _q(conn,
+                "SELECT tipo_producto FROM productos WHERE id = %s AND tenant_id = %s",
+                (pid, tenant_id))
+            es_stock = (tipo_row[0].get("tipo_producto") or "stock") == "stock" if tipo_row else True
+            if es_stock:
+                stock_final = float(stock_inicial)
+                costo_lote = float(costo or 0) or 0
+                fecha_var = str(ahora_negocio(tenant_id))
+                id_lote_var = str(uuid.uuid4())[:12]
+                _e(conn, """
+                    INSERT INTO lotes (ID_Lote, Producto, producto_id, Costo, Precio_Venta,
+                                       Stock_Lote, Fecha_Entrada, fecha_entrada_ts, Estado, tenant_id, variacion_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s, %s)
+                """, (id_lote_var, producto, pid, costo_lote, float(precio or 0),
+                      stock_final, fecha_var, _parsear_ts(fecha_var), tenant_id, v["id"]))
+                registrar_movimiento_inventario(
+                    tenant_id, producto, "entrada", "restock", stock_final,
+                    id_lote=id_lote_var, conn=conn,
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_conn(conn)
+
+    # Registro de actividad (062): alta de variación. Best-effort fuera de la
+    # transacción: un fallo del feed no debe tumbar la variación ya confirmada.
     try:
         registrar_actividad(
             tenant_id, "producto", "variacion", "crear",
