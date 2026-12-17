@@ -87,7 +87,13 @@ def get_tenant_id(
         tenant_id = payload.get("sub")
         if not tenant_id:
             raise HTTPException(status_code=401, detail="El token no contiene un ID de usuario.")
-            
+
+        # Límite uniforme de tráfico de la API autenticada (migración 093).
+        # Se cuenta por tenant en el bucket 'api'; el catálogo público y el MCP
+        # tienen buckets propios para que sus picos no afecten al gestor.
+        from database.trafico import registrar_trafico
+        registrar_trafico(str(tenant_id), "api")
+
         return tenant_id
 
     except HTTPException:

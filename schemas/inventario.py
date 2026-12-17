@@ -148,6 +148,8 @@ class ActualizarPerfil(BaseModel):
     # ── Intereses moratorios (migración 079, giro 'servicios') ──
     # {"activo": bool, "tasa_mensual": %, "dias_gracia": int} | None = sin cambio
     moratorios: Optional[dict] = None
+    # ── Modo empleados con PIN (migración 092, cualquier giro/plan) ──
+    modo_empleados: Optional[bool] = None
 
 
 class ReordenarImagenes(BaseModel):

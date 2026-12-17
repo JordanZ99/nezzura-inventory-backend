@@ -1,40 +1,61 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Contrato de Empleados del modo restaurante (migración 091): cuentas humanas del POS con PIN y rol sobre la tablet ya autenticada con el JWT del negocio. Generado desde backend/schemas/empleados.py y backend/database/empleados.py.",
+  "$comment": "Contrato de Empleados con PIN (migraciones 091/092): cuentas humanas del POS sobre la tablet ya autenticada con el JWT del negocio. Cada empleado pertenece a un rol del catálogo propio del tenant (roles_tenant, ver roles.contract.json) y el primer empleado debe ser el propietario. Generado desde backend/schemas/empleados.py y backend/database/empleados.py.",
   "reglas_global": {
-    "descripcion": "El JWT del negocio sigue siendo la credencial de la tablet; el empleado entra ENCIMA con su PIN (modelo device code + employee passcode). El rol es gating operativo del POS; no es una frontera de seguridad del servidor.",
+    "descripcion": "El JWT del negocio sigue siendo la credencial de la tablet; el empleado entra ENCIMA con su PIN (modelo device code + employee passcode). Los permisos/interfaz del rol son gating operativo del POS; no son una frontera de seguridad del servidor (fase 4 pendiente).",
+    "modo_empleados": {
+      "type": "boolean",
+      "default": false,
+      "tabla_sql": "tenants.modo_empleados",
+      "endpoints": ["GET /inventario/me", "PATCH /inventario/me"],
+      "descripcion": "Interruptor por negocio (cualquier giro y plan). false = el POS clásico no exige PIN ni empleado; true = la tablet exige empleado/PIN al abrir. Apagarlo oculta el flujo pero NO borra empleados ni roles."
+    },
     "tenant_id": { "type": "string", "format": "uuid", "nota": "Nunca se envía — sale del JWT de Supabase en el backend." },
     "pin": { "type": "string", "nota": "Solo viaja en la entrada. Se guarda hasheado con PBKDF2-SHA256 (120,000 iteraciones, sal aleatoria) y nunca se devuelve en ningún GET/POST/PATCH." },
-    "roles": { "enum": ["mesero", "gerente"], "descripcion": "mesero: comandas/mesas/cobro. gerente: además Cocina, cancelaciones y gestión de empleados." }
+    "guardrails": [
+      "El PRIMER empleado de un tenant debe tener el rol propietario (es_propietario=true), para que siempre quede alguien que recupere el acceso.",
+      "No se puede eliminar, desactivar ni cambiar de rol al ÚLTIMO empleado activo con rol propietario.",
+      "Los roles con empleados asignados no se pueden eliminar; el rol propietario nunca se elimina (ver roles.contract.json)."
+    ]
   },
   "endpoints": {
-    "GET /empleados/": "Lista empleados del tenant ordenados por activo DESC, nombre ASC. Sin pin_hash.",
-    "POST /empleados/": "Crea empleado con PIN de 4-6 dígitos. Nombre único por tenant (sin distinguir mayúsculas).",
-    "POST /empleados/verificar": "Login del empleado: { empleado_id, pin }. Siempre responde 200: ok=false + mensaje si PIN incorrecto, empleado inactivo o no encontrado.",
-    "PATCH /empleados/{id}": "Edita nombre, PIN (opcional; vacío conserva el actual), rol o activo.",
-    "DELETE /empleados/{id}": "Elimina empleado. Para ocultarlo sin borrar historial usar PATCH activo=false."
+    "GET /empleados/": "Lista empleados del tenant ordenados por activo DESC, nombre ASC. Incluye rol_id, rol_clave, rol_nombre y es_propietario (join con roles_tenant). Sin pin_hash.",
+    "POST /empleados/": "Crea empleado con PIN de 4-6 dígitos y rol del catálogo (rol_id preferido; rol clave legacy como fallback). Nombre único por tenant (sin distinguir mayúsculas). Si es el primer empleado, el rol debe ser propietario.",
+    "POST /empleados/verificar": "Login del empleado: { empleado_id, pin }. Siempre responde 200: ok=false + mensaje si PIN incorrecto, empleado inactivo o no encontrado. Si es correcto devuelve el snapshot del rol: permisos, interfaz e inicio además de id/nombre/rol_id/rol_clave/rol_nombre/es_propietario.",
+    "PATCH /empleados/{id}": "Edita nombre, PIN (opcional; vacío conserva el actual), rol_id/rol o activo. Bloquea dejar sin dueño activo al negocio.",
+    "DELETE /empleados/{id}": "Elimina empleado salvo que sea el último dueño activo. Para ocultarlo sin borrar historial usar PATCH activo=false."
   },
   "entities": {
     "Empleado": {
-      "description": "Una persona de la nómina del restaurante. Tabla: empleados.",
+      "description": "Una persona de la nómina del negocio. Tabla: empleados. La verdad del rol vive en empleados.rol_id → roles_tenant; empleados.rol conserva la clave como texto legacy/espejo.",
       "tabla_sql": "empleados",
       "campos_lectura": {
         "id": { "type": "string", "format": "uuid" },
-        "tenant_id": { "type": "string", "format": "uuid" },
         "nombre": { "type": "string", "description": "Nombre visible en el login y en mesas.mesero_nombre (snapshot al comandar)." },
-        "rol": { "type": "string", "enum": ["mesero", "gerente"] },
-        "activo": { "type": "boolean", "description": "false = no aparece en la pantalla de PIN de la tablet." },
+        "rol_id": { "type": ["string", "null"], "format": "uuid", "description": "Rol del catálogo roles_tenant del tenant." },
+        "rol_clave": { "type": ["string", "null"], "description": "Clave del rol (p. ej. dueno, mesero, gerente, vendedor)." },
+        "rol_nombre": { "type": ["string", "null"], "description": "Nombre editable del rol para mostrar en la UI." },
+        "es_propietario": { "type": "boolean", "description": "true si el rol del empleado es el rol propietario del tenant." },
+        "activo": { "type": "boolean", "description": "false = no puede iniciar sesión con PIN." },
         "creado_en": { "type": "string", "format": "date-time" }
+      },
+      "campos_lectura_verificar": {
+        "descripcion": "Además de los campos de lectura, POST /empleados/verificar devuelve el snapshot del rol para que el POS aplique la interfaz y permisos configurados.",
+        "permisos": { "type": "object", "description": "Mapa {permiso: boolean} del rol (ver roles.contract.json)." },
+        "interfaz": { "type": "array", "items": { "type": "string" }, "description": "Secciones visibles ordenadas del rol." },
+        "inicio": { "type": "string", "description": "Ruta inicial del rol." }
       },
       "campos_escritura_POST": {
         "nombre": { "type": "string", "required": true, "minLength": 1, "maxLength": 60 },
         "pin": { "type": "string", "required": true, "pattern": "^[0-9]{4,6}$" },
-        "rol": { "type": "string", "enum": ["mesero", "gerente"], "default": "mesero" }
+        "rol_id": { "type": ["string", "null"], "format": "uuid", "description": "Rol del catálogo del tenant (preferido)." },
+        "rol": { "type": ["string", "null"], "description": "Clave legacy del rol (fallback si no llega rol_id)." }
       },
       "campos_escritura_PATCH": {
-        "nombre": { "type": "string", "minLength": 1 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 60 },
         "pin": { "type": "string", "pattern": "^[0-9]{4,6}$", "description": "Opcional; vacío o ausente = conservar el PIN actual." },
-        "rol": { "type": "string", "enum": ["mesero", "gerente"] },
+        "rol_id": { "type": ["string", "null"], "format": "uuid" },
+        "rol": { "type": ["string", "null"], "description": "Clave legacy del rol (fallback si no llega rol_id)." },
         "activo": { "type": "boolean" }
       }
     }

@@ -45,6 +45,15 @@ class EditarClaveMcp(BaseModel):
         le=1000000,
         description="Override de escrituras por día. Omitir = no cambiar. 0 = volver al default del nivel.",
     )
+    limite_llamadas_minuto: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=1000000,
+        description=(
+            "Override de la ráfaga por minuto de esta clave (migración 093). "
+            "Omitir = no cambiar. 0 o null = volver al default uniforme."
+        ),
+    )
     ver_costos: Optional[bool] = Field(
         default=None,
         description=(

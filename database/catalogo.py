@@ -278,6 +278,14 @@ def obtener_catalogo_publico(slug: str) -> dict:
     # tenant_id se usa INTERNAMENTE — nunca se devuelve al cliente
     tenant_id = cfg["tenant_id"]
 
+    # Bucket propio del catálogo público (migración 093): los picos de
+    # visitantes/bots no consumen el cupo del POS ni del MCP. Se cuenta ya
+    # resuelto el slug → tenant y antes de armar la respuesta (también aplica
+    # al snapshot del modo local). Si el contador falla, registrar_trafico
+    # deja pasar la solicitud (fail-open).
+    from database.trafico import registrar_trafico
+    registrar_trafico(str(tenant_id), "catalogo")
+
     # 2-bis. Snapshot del MODO LOCAL (migración 069): si el tenant publicó su
     # catálogo desde el dispositivo, los productos viven en catalogo_publicado
     # y se sirven de ahí (dibujando desde datos, NO un HTML estático). Los

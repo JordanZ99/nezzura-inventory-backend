@@ -87,6 +87,16 @@ def editar_clave(clave_id: int, data: EditarClaveMcp, tenant_id: str = Depends(g
                 detail="Límites inválidos: deben ser enteros positivos (o null para el default)",
             )
         cambios.append("limites")
+    if "limite_llamadas_minuto" in data.model_fields_set:
+        # null o 0 = vuelve al default uniforme de ráfaga por minuto.
+        if not mcp_claves.actualizar_limites(
+            clave_id, tenant_id, limite_minuto=data.limite_llamadas_minuto
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Límite por minuto inválido: debe ser un entero positivo (o null para el default)",
+            )
+        cambios.append("limite_minuto")
     if data.ver_costos is not None:
         if not mcp_claves.cambiar_ver_costos(clave_id, tenant_id, data.ver_costos):
             raise HTTPException(status_code=404, detail="Clave no encontrada")

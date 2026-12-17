@@ -23,7 +23,11 @@ from datetime import date
 from psycopg2.extras import RealDictCursor
 
 from database.conexion import query, execute, get_conn, release_conn
+from database.trafico import LIMITE_MCP_CLAVE_MINUTO, minuto_actual_utc
 from muse.roles import normalizar_roles, nivel_de_roles, ROLES
+
+# Centinela para distinguir "no tocar esta columna" de "limpiar override".
+SIN_CAMBIO = object()
 
 # Un negocio no necesita más agentes simultáneos que esto; el tope evita
 # crear claves en bucle para evadir el rate limit individual.
@@ -117,7 +121,8 @@ def listar_claves(tenant_id: str) -> list[dict]:
     filas = query(
         """SELECT id, nombre, key_prefix, nivel, roles, creada_en, ultimo_uso_en,
                   llamadas_hoy, dia_uso, escrituras_hoy, dia_escrituras,
-                  limite_llamadas_diarias, limite_escrituras_diarias, ver_costos
+                  limite_llamadas_diarias, limite_escrituras_diarias,
+                  limite_llamadas_minuto, llamadas_minuto, minuto_uso, ver_costos
            FROM mcp_api_keys
            WHERE tenant_id = %s AND key_prefix NOT LIKE 'oauth:%%'
            ORDER BY creada_en DESC""",
@@ -170,7 +175,8 @@ def regenerar_clave(clave_id: int, tenant_id: str) -> dict:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 """SELECT nombre, nivel, roles, limite_llamadas_diarias,
-                          limite_escrituras_diarias, ver_costos
+                          limite_escrituras_diarias, limite_llamadas_minuto,
+                          ver_costos
                    FROM mcp_api_keys
                    WHERE id = %s AND tenant_id = %s
                    FOR UPDATE""",
@@ -185,8 +191,8 @@ def regenerar_clave(clave_id: int, tenant_id: str) -> dict:
                 """INSERT INTO mcp_api_keys
                        (tenant_id, nombre, key_hash, key_prefix, nivel, roles,
                         limite_llamadas_diarias, limite_escrituras_diarias,
-                        ver_costos)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        limite_llamadas_minuto, ver_costos)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    RETURNING id""",
                 (
                     tenant_id,
@@ -197,6 +203,7 @@ def regenerar_clave(clave_id: int, tenant_id: str) -> dict:
                     fila["roles"],
                     fila["limite_llamadas_diarias"],
                     fila["limite_escrituras_diarias"],
+                    fila["limite_llamadas_minuto"],
                     bool(fila["ver_costos"]),
                 ),
             )
@@ -238,14 +245,19 @@ def cambiar_roles(clave_id: int, tenant_id: str, roles) -> bool:
 
 
 def actualizar_limites(clave_id: int, tenant_id: str,
-                       limite_llamadas: int | None = None,
-                       limite_escrituras: int | None = None) -> bool:
+                       limite_llamadas: int | None = SIN_CAMBIO,
+                       limite_escrituras: int | None = SIN_CAMBIO,
+                       limite_minuto: int | None = SIN_CAMBIO) -> bool:
     """
-    Override de límites por clave. 0 = vuelve al default del nivel (limpia la
-    columna); >0 = fija el override. Los cambios no son retroactivos: los
-    contadores diarios ya gastados siguen contando.
+    Override de límites por clave. 0 o None = vuelve al default (limpia la
+    columna); >0 = fija el override. Omitir un argumento (SIN_CAMBIO) deja esa
+    columna como estaba. Los cambios no son retroactivos: los contadores ya
+    gastados siguen contando. `limite_minuto` limita la ráfaga por minuto de
+    la clave (migración 093), sumada a la cuota diaria existente.
     """
     def _limpiar(valor):
+        if valor is SIN_CAMBIO:
+            return SIN_CAMBIO
         if valor is None:
             return None
         try:
@@ -253,12 +265,13 @@ def actualizar_limites(clave_id: int, tenant_id: str,
         except (TypeError, ValueError):
             return False
         if n == 0:
-            return None  # 0 = volver al default del nivel
+            return None  # 0 = volver al default
         return n if n > 0 else False
 
     llamadas = _limpiar(limite_llamadas)
     escrituras = _limpiar(limite_escrituras)
-    if llamadas is False or escrituras is False:
+    minuto = _limpiar(limite_minuto)
+    if llamadas is False or escrituras is False or minuto is False:
         return False
 
     filas = query(
@@ -267,10 +280,24 @@ def actualizar_limites(clave_id: int, tenant_id: str,
     )
     if not filas:
         return False
+
+    asignaciones: list[str] = []
+    valores: list = []
+    if llamadas is not SIN_CAMBIO:
+        asignaciones.append("limite_llamadas_diarias = %s")
+        valores.append(llamadas)
+    if escrituras is not SIN_CAMBIO:
+        asignaciones.append("limite_escrituras_diarias = %s")
+        valores.append(escrituras)
+    if minuto is not SIN_CAMBIO:
+        asignaciones.append("limite_llamadas_minuto = %s")
+        valores.append(minuto)
+    if not asignaciones:
+        return True
+    valores.append(clave_id)
     execute(
-        "UPDATE mcp_api_keys SET limite_llamadas_diarias = %s, "
-        "limite_escrituras_diarias = %s WHERE id = %s",
-        (llamadas, escrituras, clave_id),
+        f"UPDATE mcp_api_keys SET {', '.join(asignaciones)} WHERE id = %s",
+        tuple(valores),
     )
     return True
 
@@ -344,7 +371,8 @@ def validar_clave(clave: str, contar_uso: bool = True):
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 "SELECT id, tenant_id, nivel, roles, revocada_en, llamadas_hoy, "
-                "dia_uso, limite_llamadas_diarias, ver_costos "
+                "dia_uso, limite_llamadas_diarias, llamadas_minuto, minuto_uso, "
+                "limite_llamadas_minuto, ver_costos "
                 "FROM mcp_api_keys WHERE key_hash = %s FOR UPDATE",
                 (clave_hash,),
             )
@@ -352,6 +380,17 @@ def validar_clave(clave: str, contar_uso: bool = True):
             if not fila or fila["revocada_en"]:
                 conn.rollback()
                 return None, None, None, 401, False, None
+
+            # Ráfaga por minuto POR CLAVE (093): protege contra bucles del
+            # agente antes de agotar la cuota diaria. Ventana UTC por minuto.
+            minuto = minuto_actual_utc()
+            usadas_min = (
+                fila["llamadas_minuto"] if fila["minuto_uso"] == minuto else 0
+            ) or 0
+            limite_min = fila["limite_llamadas_minuto"] or LIMITE_MCP_CLAVE_MINUTO
+            if usadas_min >= limite_min:
+                conn.rollback()
+                return None, None, None, 429, False, None
 
             nivel = int(fila["nivel"] or 1)
             hoy = date.today()
@@ -364,8 +403,9 @@ def validar_clave(clave: str, contar_uso: bool = True):
 
             cur.execute(
                 "UPDATE mcp_api_keys SET llamadas_hoy = %s, dia_uso = %s, "
+                "llamadas_minuto = %s, minuto_uso = %s, "
                 "ultimo_uso_en = now() WHERE id = %s",
-                (usadas + 1, hoy, fila["id"]),
+                (usadas + 1, hoy, usadas_min + 1, minuto, fila["id"]),
             )
         conn.commit()
         return _contexto_de_fila(fila)

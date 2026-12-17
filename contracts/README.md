@@ -17,7 +17,9 @@ Cada archivo `.contract.json` documenta exactamente qué campos existen, su tipo
 | [ordenes.contract.json](./ordenes.contract.json) | Órdenes/tickets de venta y su ciclo de vida |
 | [planes_clientes.contract.json](./planes_clientes.contract.json) | Planes de suscripción y clientes del giro 'servicios' |
 | [mesas.contract.json](./mesas.contract.json) | Mesas, comandas de cocina y snapshot del mesero (preset restaurante, migración 091) |
-| [empleados.contract.json](./empleados.contract.json) | Empleados con PIN y rol del POS restaurante (migración 091) |
+| [empleados.contract.json](./empleados.contract.json) | Empleados con PIN y rol del POS sobre tablet autenticada + interruptor `modo_empleados` (migraciones 091/092) |
+| [roles.contract.json](./roles.contract.json) | Catálogo de roles configurables por tenant: permisos, interfaz y pantalla de inicio (migración 092) |
+| [trafico.contract.json](./trafico.contract.json) | Límites de tráfico uniformes por bucket: API, MCP y catálogo público (migración 093) |
 
 ---
 

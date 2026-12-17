@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse
 
 from database.mcp_claves import validar_clave
 from database.oauth_mcp import validar_token_oauth
+from database.trafico import LimiteTraficoExcedido, registrar_trafico
 
 # Contexto del request actual. Los tools son síncronos y corren en threadpool:
 # anyio copia los contextvars al saltar de async → thread, así que los valores
@@ -88,23 +89,44 @@ class AutenticacionAPIKey:
         # Solo los POST (llamadas reales) gastan cuota del rate limit;
         # GET (stream SSE) y DELETE (cerrar sesión) se validan sin contar.
         contar = scope.get("method") == "POST"
+        token_oauth = ""
         if authorization.lower().startswith("bearer "):
             token_oauth = authorization.split(" ", 1)[1].strip()
+
+        # Validación de la clave (cuota diaria + ráfaga por minuto POR CLAVE)
+        # y, si pasa, contador agregado del bucket MCP del tenant (093). Todo
+        # síncrono en el threadpool: la BD no bloquea el event loop ASGI.
+        def _validar_y_contar():
+            if token_oauth:
+                ctx = validar_token_oauth(token_oauth, contar)
+            else:
+                ctx = validar_clave(clave_api, contar)
+            if ctx[3] is None and contar and ctx[0]:
+                registrar_trafico(str(ctx[0]), "mcp")
+            return ctx
+
+        try:
             tenant_id, nivel, clave_id, error, ver_costos, roles = await run_in_threadpool(
-                validar_token_oauth, token_oauth, contar
+                _validar_y_contar
             )
-        else:
-            tenant_id, nivel, clave_id, error, ver_costos, roles = await run_in_threadpool(
-                validar_clave, clave_api, contar
+        except LimiteTraficoExcedido as exc:
+            # Mismo 429 que main.py: el servidor MCP está montado como app
+            # aparte, así que su middleware traduce la excepción aquí.
+            respuesta = JSONResponse(
+                exc.cuerpo(), status_code=429, headers=exc.cabeceras()
             )
+            await respuesta(scope, receive, send)
+            return
 
         if error is not None:
             mensajes = {
                 401: ("No autorizado: usa OAuth (Bearer) o una clave API válida. "
                       "Genera una clave en Ajustes → Negocio → Conectar mi IA."),
-                429: "Límite diario de llamadas alcanzado para esta clave.",
+                429: ("Límite de llamadas alcanzado para esta clave "
+                      "(por minuto o por día). Reintenta en un minuto."),
             }
             extra_headers = {}
+            cuerpo_error = {"error": mensajes.get(error, "No autorizado")}
             if error == 401:
                 # Descubrimiento OAuth para clientes MCP (ChatGPT/Claude): ante
                 # un 401 deben encontrar la metadata del recurso protegido.
@@ -115,8 +137,12 @@ class AutenticacionAPIKey:
                     base = f"{proto}://{host}"
                 metadata = f"{base}/.well-known/oauth-protected-resource"
                 extra_headers["WWW-Authenticate"] = f'Bearer resource_metadata="{metadata}"'
+            elif error == 429:
+                extra_headers["Retry-After"] = "60"
+                cuerpo_error["codigo"] = "LIMITE_TRAFICO"
+                cuerpo_error["reintentar_en"] = 60
             respuesta = JSONResponse(
-                {"error": mensajes.get(error, "No autorizado")},
+                cuerpo_error,
                 status_code=error,
                 headers=extra_headers,
             )

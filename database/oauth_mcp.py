@@ -18,6 +18,7 @@ from datetime import date, timedelta
 from psycopg2.extras import RealDictCursor
 
 from database.conexion import execute, get_conn, query, release_conn
+from database.trafico import LIMITE_MCP_CLAVE_MINUTO, minuto_actual_utc
 from muse.roles import nivel_de_roles, normalizar_roles
 
 CODE_TTL_MINUTOS = 5
@@ -355,7 +356,8 @@ def validar_token_oauth(token: str, contar: bool = True):
                 return None, None, None, 401, False, None
             cur.execute(
                 "SELECT id, tenant_id, nivel, roles, llamadas_hoy, dia_uso, "
-                "limite_llamadas_diarias, ver_costos FROM mcp_api_keys "
+                "limite_llamadas_diarias, llamadas_minuto, minuto_uso, "
+                "limite_llamadas_minuto, ver_costos FROM mcp_api_keys "
                 "WHERE id = %s FOR UPDATE",
                 (tok["clave_id"],),
             )
@@ -365,6 +367,15 @@ def validar_token_oauth(token: str, contar: bool = True):
                 return None, None, None, 401, False, None
             nivel = int(fila["nivel"] or 1)
             if contar:
+                # Ráfaga por minuto POR CLAVE (093), igual que claves estáticas.
+                minuto = minuto_actual_utc()
+                usadas_min = (
+                    fila["llamadas_minuto"] if fila["minuto_uso"] == minuto else 0
+                ) or 0
+                limite_min = fila["limite_llamadas_minuto"] or LIMITE_MCP_CLAVE_MINUTO
+                if usadas_min >= limite_min:
+                    conn.rollback()
+                    return None, None, None, 429, False, None
                 hoy = date.today()
                 usadas = fila["llamadas_hoy"] if fila["dia_uso"] == hoy else 0
                 limite = fila["limite_llamadas_diarias"] or {1: 1000, 2: 300, 3: 100}.get(nivel, 1000)
@@ -373,8 +384,9 @@ def validar_token_oauth(token: str, contar: bool = True):
                     return None, None, None, 429, False, None
                 cur.execute(
                     "UPDATE mcp_api_keys SET llamadas_hoy = %s, dia_uso = %s, "
+                    "llamadas_minuto = %s, minuto_uso = %s, "
                     "ultimo_uso_en = now() WHERE id = %s",
-                    (usadas + 1, hoy, fila["id"]),
+                    (usadas + 1, hoy, usadas_min + 1, minuto, fila["id"]),
                 )
                 cur.execute(
                     "UPDATE oauth_tokens SET ultimo_uso_en = now() WHERE id = %s",

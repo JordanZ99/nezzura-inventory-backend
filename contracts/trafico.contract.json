@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Contrato de Límites de tráfico uniformes (migración 093): contadores durables por tenant y bucket (API autenticada, MCP, catálogo público), con ventana de minuto y de día en UTC. Generado desde backend/database/trafico.py y backend/routers/trafico.py.",
+  "reglas_global": {
+    "descripcion": "Todos los negocios, en cualquier plan, tienen los mismos límites razonables. Cada bucket es independiente: un pico de visitantes/bots en el catálogo público nunca consume el cupo del POS (API) ni del agente (MCP).",
+    "tenant_id": { "type": "string", "format": "uuid", "nota": "Nunca se envía — sale del JWT en la API; en catálogo se resuelve por slug; en MCP por la clave/token." },
+    "buckets": {
+      "api": "API autenticada del gestor (cada request con JWT válido). Default 300/minuto y 30,000/día.",
+      "mcp": "Llamadas POST reales al servidor MCP (agente IA). Default 120/minuto y 10,000/día por tenant, MÁS la cuota diaria por clave (mcp_api_keys, migraciones 067/089) y una ráfaga por minuto POR CLAVE (default 60/min, override mcp_api_keys.limite_llamadas_minuto).",
+      "catalogo": "GET /public/catalogo/{slug} con tenant resuelto. Default 180/minuto y 20,000/día. Bucket separado para que visitantes/bots no afecten el POS."
+    },
+    "variables_entorno": [
+      "TRAFICO_API_POR_MINUTO", "TRAFICO_API_POR_DIA",
+      "TRAFICO_MCP_POR_MINUTO", "TRAFICO_MCP_POR_DIA",
+      "TRAFICO_CATALOGO_POR_MINUTO", "TRAFICO_CATALOGO_POR_DIA",
+      "TRAFICO_MCP_CLAVE_POR_MINUTO"
+    ],
+    "ventanas": "Minuto y día UTC (no dependen de la zona horaria del negocio).",
+    "fail_open": "Si el contador no puede leerse/escribirse, se deja pasar la solicitud y se registra el error; un contador roto no tumba la caja.",
+    "respuesta_429": {
+      "status": 429,
+      "headers": { "Retry-After": "segundos hasta la siguiente ventana (minuto o medianoche UTC)" },
+      "body": {
+        "codigo": "LIMITE_TRAFICO",
+        "detail": "string (mensaje claro en español)",
+        "mensaje": "string (mismo texto que detail)",
+        "bucket": "api | mcp | catalogo",
+        "motivo": "minuto | dia",
+        "reintentar_en": "integer (segundos)",
+        "limite_minuto": "integer",
+        "limite_dia": "integer"
+      }
+    }
+  },
+  "endpoints": {
+    "GET /trafico/uso": "Foto para el medidor del gestor: uso y límites de minuto y día por bucket (api, mcp, catalogo) y totales. Si la lectura falla responde disponible=false con ceros."
+  },
+  "entities": {
+    "UsoTrafico": {
+      "description": "Respuesta de GET /trafico/uso. No tiene tabla propia: se calcula desde trafico_minuto y trafico_dia.",
+      "campos_lectura": {
+        "disponible": { "type": "boolean" },
+        "generado_en": { "type": "string", "format": "date-time" },
+        "ventana_minuto": { "type": "string", "format": "date-time" },
+        "dia": { "type": "string", "format": "date" },
+        "unidad": { "type": "string", "const": "solicitudes" },
+        "buckets": {
+          "type": "object",
+          "description": "Mapa api/mcp/catalogo → { nombre, minuto_actual, minuto_limite, minuto_restante, minuto_porcentaje, minuto_excedido, dia_actual, dia_limite, dia_restante, dia_porcentaje, dia_excedido }."
+        },
+        "totales": {
+          "type": "object",
+          "description": "{ minuto_actual, minuto_limite, minuto_restante, minuto_porcentaje, minuto_excedido, dia_actual, dia_limite, dia_restante, dia_porcentaje, dia_excedido }."
+        }
+      }
+    },
+    "Contadores": {
+      "description": "Contadores durables. Tablas: trafico_minuto (tenant_id, bucket, ventana TIMESTAMPTZ, conteo) y trafico_dia (tenant_id, bucket, dia DATE, conteo), ambas con RLS por tenant. Se incrementan con UPSERT atómico condicionado al límite; si el cupo diario está lleno se revierte el incremento del minuto."
+    }
+  }
+}

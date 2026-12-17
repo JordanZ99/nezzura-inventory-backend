@@ -30,6 +30,9 @@ CAMPOS_PERFIL = (
     "puntos_activos", "puntos_valor_punto", "puntos_modo",
     "puntos_gasto_monto", "puntos_gasto_pts", "puntos_fijos",
     "moratorios",
+    # Modo empleados (migración 092): la tablet exige empleado/PIN al abrir
+    # el POS; apagarlo oculta el flujo sin borrar empleados ni roles.
+    "modo_empleados",
 )
 
 
@@ -67,7 +70,7 @@ def leer_config_perfil(tenant_id: str) -> dict:
     fila = query(
         "SELECT modo_precio_sugerido, zona_horaria, metodo_pago_default, gasto_comision_automatico, dias_cerrados, "
         "clientes_activos, cliente_campos, puntos_activos, puntos_valor_punto, puntos_modo, "
-        "puntos_gasto_monto, puntos_gasto_pts, puntos_fijos, moratorios "
+        "puntos_gasto_monto, puntos_gasto_pts, puntos_fijos, moratorios, modo_empleados "
         "FROM tenants WHERE id = %s",
         (tenant_id,)
     )
@@ -91,6 +94,8 @@ def leer_config_perfil(tenant_id: str) -> dict:
         "puntos_fijos": (int(f["puntos_fijos"]) if f.get("puntos_fijos") is not None else None) if fila else None,
         # ── Intereses moratorios (079, giro servicios) ──
         "moratorios": normalizar_moratorios(f.get("moratorios")) if fila else None,
+        # ── Modo empleados con PIN (092, cualquier giro/plan) ──
+        "modo_empleados": bool(f.get("modo_empleados")) if fila else False,
     }
 
 
@@ -232,6 +237,12 @@ def actualizar_config_perfil(campos: dict, tenant_id: str) -> dict:
         execute("UPDATE tenants SET moratorios = %s::jsonb WHERE id = %s",
                 (json.dumps(cfg), tenant_id))
         respuesta["moratorios"] = cfg
+
+    # ── Modo empleados (migración 092) ──
+    if campos.get("modo_empleados") is not None:
+        execute("UPDATE tenants SET modo_empleados = %s WHERE id = %s",
+                (bool(campos["modo_empleados"]), tenant_id))
+        respuesta["modo_empleados"] = bool(campos["modo_empleados"])
 
     respuesta.update(leer_config_perfil(tenant_id))
     return respuesta

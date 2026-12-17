@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Contrato de Roles configurables por tenant (migración 092): catálogo propio roles_tenant con nombre, permisos, secciones de interfaz y pantalla de inicio. Al primer uso se siembran los roles base según tenants.giro; el dueño puede editarlos y crear/borrar los propios. Generado desde backend/schemas/roles.py y backend/database/roles.py.",
+  "reglas_global": {
+    "descripcion": "Cada tenant tiene su catálogo de roles. Los roles son gating de interfaz/permisos del frontend hasta la fase 4 (el JWT del negocio sigue siendo la credencial del servidor).",
+    "tenant_id": { "type": "string", "format": "uuid", "nota": "Nunca se envía — sale del JWT de Supabase en el backend." },
+    "protecciones": {
+      "rol_propietario": "El rol con es_propietario=true (clave 'dueno') no se puede eliminar. Debe quedar al menos un empleado activo con él. Sus campos nombre/permisos/interfaz/inicio sí son editables.",
+      "campos_inmutables": "clave, es_sistema y es_propietario no se editan vía PATCH.",
+      "borrado": "Un rol con empleados asignados no se puede eliminar (primero reasignarlos)."
+    },
+    "permisos_enum": [
+      "pos", "mesas", "cocina", "cancelar_ordenes", "mesas_gestionar",
+      "inventario", "estadisticas", "gastos", "clientes", "cobros",
+      "ordenes", "empleados", "ajustes"
+    ],
+    "interfaz_enum": [
+      "pos", "inventario", "estadisticas", "gastos", "cobros",
+      "ordenes", "empleados", "ajustes"
+    ],
+    "inicio_enum": [
+      "/", "/inventario", "/estadisticas", "/gastos", "/cobros",
+      "/ordenes", "/empleados", "/personalizacion"
+    ],
+    "roles_base_por_giro": {
+      "restaurante": ["mesero", "gerente", "dueno"],
+      "tienda": ["vendedor", "encargado", "dueno"],
+      "servicios": ["cobrador", "gerente", "dueno"]
+    }
+  },
+  "endpoints": {
+    "GET /roles/": "Lista los roles del tenant (siembra perezosa de los roles base del giro si aún no tiene ninguno). Orden: propietario primero, luego sistema, luego creación.",
+    "POST /roles/": "Crea un rol propio con nombre, descripción, permisos, interfaz e inicio. clave opcional (si se omite se deriva del nombre como slug único).",
+    "PATCH /roles/{rol_id}": "Edita nombre, descripción, permisos, interfaz y/o inicio de cualquier rol (incluido el propietario).",
+    "DELETE /roles/{rol_id}": "Elimina un rol no propietario y sin empleados asignados."
+  },
+  "entities": {
+    "RolTenant": {
+      "description": "Rol configurable del negocio. Tabla: roles_tenant.",
+      "tabla_sql": "roles_tenant",
+      "campos_lectura": {
+        "id": { "type": "string", "format": "uuid" },
+        "clave": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,39}$", "description": "Identificador estable del rol dentro del tenant." },
+        "nombre": { "type": "string", "maxLength": 60, "description": "Nombre visible y editable." },
+        "descripcion": { "type": "string", "maxLength": 240 },
+        "permisos": {
+          "type": "object",
+          "description": "Mapa completo {permiso: boolean} con todas las claves de permisos_enum; las ausentes quedan en false."
+        },
+        "interfaz": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["pos", "inventario", "estadisticas", "gastos", "cobros", "ordenes", "empleados", "ajustes"] },
+          "description": "Lista ordenada sin duplicados de secciones visibles en la navegación."
+        },
+        "inicio": { "type": "string", "enum": ["/", "/inventario", "/estadisticas", "/gastos", "/cobros", "/ordenes", "/empleados", "/personalizacion"], "default": "/" },
+        "es_sistema": { "type": "boolean", "description": "Rol sembrado como base del giro; informativo." },
+        "es_propietario": { "type": "boolean", "description": "Rol del dueño; único por tenant y no eliminable." },
+        "creado_en": { "type": "string", "format": "date-time" },
+        "actualizado_en": { "type": "string", "format": "date-time" }
+      },
+      "campos_escritura_POST": {
+        "nombre": { "type": "string", "required": true, "minLength": 1, "maxLength": 60 },
+        "descripcion": { "type": ["string", "null"], "maxLength": 240 },
+        "clave": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9_-]{1,39}$" },
+        "permisos": { "type": ["object", "null"], "description": "{permiso: boolean}; claves desconocidas rechazadas con 422." },
+        "interfaz": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Secciones válidas; desconocidas rechazadas con 422." },
+        "inicio": { "type": ["string", "null"], "description": "Ruta válida de inicio_enum." }
+      },
+      "campos_escritura_PATCH": {
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "descripcion": { "type": ["string", "null"], "maxLength": 240 },
+        "permisos": { "type": ["object", "null"] },
+        "interfaz": { "type": ["array", "null"], "items": { "type": "string" } },
+        "inicio": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

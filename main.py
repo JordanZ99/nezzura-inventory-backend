@@ -16,7 +16,8 @@ from psycopg2.errors import UndefinedTable
 from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
 from dependencies import get_tenant_id
-from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, empleados, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth
+from database.trafico import LimiteTraficoExcedido
+from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, empleados, roles, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth, trafico
 from muse.server import app_mcp, servidor
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -115,6 +116,16 @@ app.add_middleware(
 # Ahora las fotos se suben a Cloudinary y se sirven desde su CDN global.
 # El endpoint POST /inventario/foto/{producto} se encarga de la subida.
 
+# Límite de tráfico uniforme excedido (migración 093): 429 con Retry-After y
+# cuerpo estable para que el frontend muestre el aviso y sepa cuándo reintentar.
+@app.exception_handler(LimiteTraficoExcedido)
+async def limite_trafico_handler(request: Request, exc: LimiteTraficoExcedido):
+    return JSONResponse(
+        status_code=429,
+        content=exc.cuerpo(),
+        headers=exc.cabeceras(),
+    )
+
 # SQLSTATE 42P01 (tabla inexistente) → 503 con marcador explícito.
 # El frontend SOLO reintenta con /init-db cuando recibe este marcador;
 # cualquier otro fallo (timeout, red, pool agotado) falla rápido y
@@ -143,6 +154,8 @@ app.include_router(turnos.router)
 app.include_router(stats.router)
 app.include_router(mesas.router)
 app.include_router(empleados.router)
+app.include_router(roles.router)
+app.include_router(trafico.router)
 app.include_router(clientes.router)
 app.include_router(cobros.router)
 app.include_router(planes_clientes.router)
