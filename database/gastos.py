@@ -133,6 +133,64 @@ def get_gastos(
     return query(sql, tuple(params))
 
 
+def buscar_gastos_paginado(
+    tenant_id: str,
+    desde: date | None = None,
+    hasta: date | None = None,
+    pagina: int = 1,
+    por_pagina: int = 20,
+    busqueda: str | None = None,
+    estado: str | None = None,
+) -> dict:
+    """
+    Movimientos de gastos PAGINADOS en servidor para la pestaña Gastos de
+    Estadísticas: el histórico completo (?todo=true) puede crecer por años y
+    no debe descargarse entero. Ventana [desde, hasta) sobre fecha_negocio;
+    ?busqueda filtra descripción/categoría; ?estado whitelisted:
+    pagado | pendiente | descartado | todos. Devuelve {gastos, total, pagina,
+    por_pagina, total_paginas} con la misma forma de fila que get_gastos.
+    """
+    pagina = max(1, pagina)
+    por_pagina = min(max(1, por_pagina), 100)
+
+    where = "Tenant_ID = %s AND eliminado_en IS NULL"
+    params: list = [tenant_id]
+    if desde is not None:
+        where += " AND fecha_negocio >= %s"
+        params.append(desde)
+    if hasta is not None:
+        where += " AND fecha_negocio < %s"
+        params.append(hasta)
+    if busqueda and busqueda.strip():
+        patron = f"%{busqueda.strip()}%"
+        where += " AND (COALESCE(Descripcion, '') ILIKE %s OR COALESCE(Categoria, '') ILIKE %s)"
+        params.extend([patron, patron])
+
+    # Misma clasificación de estados que stats.py (evita divergencias entre
+    # las tarjetas KPI y la tabla de movimientos).
+    if estado == "pendiente":
+        where += " AND lower(COALESCE(Estado, '')) = 'pendiente'"
+    elif estado == "descartado":
+        where += " AND lower(COALESCE(Estado, '')) = 'descartado'"
+    elif estado == "pagado":
+        where += " AND lower(COALESCE(Estado, '')) NOT IN ('pendiente', 'descartado')"
+
+    total = int(query(f"SELECT COUNT(*) AS total FROM gastos WHERE {where}", tuple(params))[0]["total"] or 0)
+    filas = query(
+        "SELECT id, Fecha, Categoria, Descripcion, Monto, Estado, Gasto_Programado_ID "
+        f"FROM gastos WHERE {where} "
+        "ORDER BY fecha_negocio DESC, id DESC LIMIT %s OFFSET %s",
+        tuple(params) + (por_pagina, (pagina - 1) * por_pagina)
+    )
+    return {
+        "gastos": filas,
+        "total": total,
+        "pagina": pagina,
+        "por_pagina": por_pagina,
+        "total_paginas": max(1, -(-total // por_pagina)),
+    }
+
+
 def insertar_gasto(
     fecha: str,
     categoria: str,

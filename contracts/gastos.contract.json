@@ -37,6 +37,8 @@
         "descripcion": { "type": "string", "required": true }
       },
       "acciones_especiales": {
+        "GET /gastos/paginado": "Movimientos paginados en servidor (desde/hasta/todo, pagina, por_pagina, busqueda, estado=pagado|pendiente|descartado|todos). Devuelve {gastos, total, pagina, por_pagina, total_paginas}.",
+        "GET /stats/gastos": "Agregados por rango para la pestaña Gastos de Estadísticas: total_pagado, total_pendiente, num_pagados, num_pendientes, num_descartados, por_categoria[{categoria,pagado,pendiente,num}] y serie[{periodo,gastos}]. Misma regla: pagado = estado distinto de pendiente/descartado.",
         "PUT /gastos/{id}/confirmar": "Cambia estado a 'pagado'",
         "PUT /gastos/{id}/descartar": "Cambia estado a 'descartado' (anulación reversible)",
         "DELETE /gastos/{id}": "Elimina el gasto permanentemente (hard delete del gestor). El MCP usar eliminar_gasto = soft delete con eliminado_en/motivo."

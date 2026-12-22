@@ -3,12 +3,13 @@
 # Endpoints de gastos del negocio.
 # ==============================================================================
 
+from datetime import date
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends
 
 from database.gastos import (
     get_gastos, insertar_gasto, eliminar_gasto, confirmar_gasto,
-    descartar_gasto, actualizar_gasto,
+    descartar_gasto, actualizar_gasto, buscar_gastos_paginado,
     listar_categorias_gasto, crear_categoria_gasto,
     renombrar_categoria_gasto, eliminar_categoria_gasto
 )
@@ -39,6 +40,38 @@ def listar_gastos(
         raise HTTPException(status_code=422, detail=str(e))
     resultado = get_gastos(tenant_id, d_desde, d_hasta)
     return resultado
+
+
+@router.get("/paginado")
+def listar_gastos_paginado(
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    todo: bool = False,
+    pagina: int = 1,
+    por_pagina: int = 20,
+    busqueda: Optional[str] = None,
+    estado: Optional[str] = None,
+    tenant_id: str = Depends(requiere_permiso_tenant("gastos")),
+):
+    """
+    Movimientos de gastos paginados en servidor (una página por request) para
+    la pestaña Gastos de Estadísticas. Sin ?desde/?hasta usa el mes contable
+    actual; con ?todo=true abre el histórico completo. ?estado acepta
+    pagado|pendiente|descartado|todos.
+    """
+    verificar_y_generar_gastos_programados(tenant_id)
+    if todo:
+        d_desde, d_hasta = date(1970, 1, 1), None
+    else:
+        try:
+            d_desde, d_hasta = resolver_rango_q(tenant_id, desde, hasta)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+    return buscar_gastos_paginado(
+        tenant_id, d_desde, d_hasta,
+        pagina=pagina, por_pagina=por_pagina,
+        busqueda=busqueda, estado=estado,
+    )
 
 
 @router.post("/")

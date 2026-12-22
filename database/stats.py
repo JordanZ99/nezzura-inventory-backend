@@ -175,6 +175,64 @@ def resumen_periodo(
     }
 
 
+def gastos_periodo(tenant_id: str, desde_d, hasta_d) -> dict:
+    """
+    Agregados de gastos por día contable para la pestaña Gastos: total pagado,
+    pendiente, conteos y desglose por categoría. Misma regla que resumen():
+    'pagado' = estado distinto de 'pendiente' y 'descartado'; los descartados
+    solo se cuentan (no suman dinero). Todo agregado en SQL: el frontend nunca
+    recibe renglones.
+    """
+    f_g, p_g = _filtro_ventana(desde_d, hasta_d, "fecha_negocio")
+    filas = query(
+        "SELECT COALESCE(NULLIF(TRIM(categoria), ''), 'Sin categoría') AS categoria, "
+        "COALESCE(SUM(monto) FILTER (WHERE lower(COALESCE(estado, '')) "
+        "         NOT IN ('pendiente', 'descartado')), 0) AS pagado, "
+        "COALESCE(SUM(monto) FILTER (WHERE lower(COALESCE(estado, '')) = 'pendiente'), 0) AS pendiente, "
+        "COUNT(*) FILTER (WHERE lower(COALESCE(estado, '')) "
+        "         NOT IN ('pendiente', 'descartado')) AS num_pagados, "
+        "COUNT(*) FILTER (WHERE lower(COALESCE(estado, '')) = 'pendiente') AS num_pendientes, "
+        "COUNT(*) FILTER (WHERE lower(COALESCE(estado, '')) = 'descartado') AS num_descartados "
+        "FROM gastos WHERE Tenant_ID = %s AND eliminado_en IS NULL" + f_g +
+        " GROUP BY 1 ORDER BY pagado DESC, pendiente DESC",
+        (tenant_id,) + p_g
+    )
+
+    por_categoria = []
+    total_pagado = 0.0
+    total_pendiente = 0.0
+    num_pagados = 0
+    num_pendientes = 0
+    num_descartados = 0
+    for r in filas:
+        pagado = float(r["pagado"] or 0)
+        pendiente = float(r["pendiente"] or 0)
+        n_pag = int(r["num_pagados"] or 0)
+        n_pen = int(r["num_pendientes"] or 0)
+        total_pagado += pagado
+        total_pendiente += pendiente
+        num_pagados += n_pag
+        num_pendientes += n_pen
+        num_descartados += int(r["num_descartados"] or 0)
+        # Las categorías con solo gastos descartados no aportan al desglose.
+        if pagado > 0 or pendiente > 0:
+            por_categoria.append({
+                "categoria": r["categoria"],
+                "pagado": pagado,
+                "pendiente": pendiente,
+                "num": n_pag + n_pen,
+            })
+
+    return {
+        "total_pagado": total_pagado,
+        "total_pendiente": total_pendiente,
+        "num_pagados": num_pagados,
+        "num_pendientes": num_pendientes,
+        "num_descartados": num_descartados,
+        "por_categoria": por_categoria,
+    }
+
+
 def serie_periodo(tenant_id: str, granularidad: str, desde_ts, hasta_ts, desde_d, hasta_d) -> list[dict]:
     """
     Serie temporal [{periodo, ventas, ganancia, gastos}] en cubos de

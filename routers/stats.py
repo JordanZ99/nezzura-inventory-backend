@@ -10,7 +10,7 @@ from typing import Optional
 
 from database import stats
 from database.helpers import hoy_negocio, resolver_rango_q, ventana_ts_de_rango
-from dependencies import requiere_permiso_tenant
+from dependencies import requiere_alguno_tenant, requiere_permiso_tenant
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter(prefix="/stats", tags=["Estadísticas"])
@@ -76,6 +76,29 @@ def serie(
     g = _granularidad(tenant_id, d, h, granularidad)
     desde_ts, hasta_ts = ventana_ts_de_rango(tenant_id, d, h)
     return stats.serie_periodo(tenant_id, g, desde_ts, hasta_ts, d, h)
+
+
+@router.get("/gastos")
+def gastos_agregados(
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    todo: bool = False,
+    granularidad: str = "auto",
+    tenant_id: str = Depends(requiere_alguno_tenant("estadisticas", "gastos")),
+):
+    """Agregados de gastos del período (pestaña Gastos de Estadísticas):
+    total pagado/pendiente, conteos, desglose por categoría y serie de gastos
+    en cubos. Acepta empleados con permiso 'gastos' aunque no tengan
+    'estadisticas', porque la gestión de gastos vive en esa pestaña."""
+    d, h = _rango_o_todo(tenant_id, desde, hasta, todo)
+    desde_ts, hasta_ts = ventana_ts_de_rango(tenant_id, d, h)
+    g = _granularidad(tenant_id, None if todo else d, h, granularidad)
+    datos = stats.gastos_periodo(tenant_id, d, h)
+    serie = [
+        {"periodo": f["periodo"], "gastos": f["gastos"]}
+        for f in stats.serie_periodo(tenant_id, g, desde_ts, hasta_ts, d, h)
+    ]
+    return {**datos, "granularidad": g, "serie": serie}
 
 
 @router.get("/productos")
