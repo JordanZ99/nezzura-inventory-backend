@@ -27,6 +27,9 @@
         "costo_unitario": { "type": ["number", "null"] },
         "total_venta": { "type": ["number", "null"] },
         "ganancia_bruta": { "type": ["number", "null"] }
+      },
+      "acciones_especiales": {
+        "GET /stats/resumen": "KPIs del período agregados en SQL: total_vendido, ganancia_bruta, unidades, num_ventas, num_anuladas, tickets, ticket_promedio, total_gastos, gastos_pendientes, cobros_por_metodo{efectivo,tarjeta_debito,tarjeta_credito,puntos,no_registrado}, propinas, con_metodo, por_terminal[{nombre,cobrado,comision}], top_productos[{producto,total,unidades,ganancia,num_ventas}], top_categorias[{categoria,total,ganancia,unidades,num_ventas}] (venta libre usa ventas.categoria; el resto sale del pivote producto_categorias y un producto con varias categorías cuenta en cada una, así que la suma puede superar las ventas) y anterior{total_vendido,ganancia_bruta,total_gastos,ganancia_neta} (ventana previa de igual duración; null con ?todo=true o sin inicio de rango)."
       }
     },
 

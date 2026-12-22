@@ -7,10 +7,10 @@
 #   *_d   → días contables (gastos.fecha_negocio)
 # ==============================================================================
 
-from datetime import date
+from datetime import date, timedelta
 
 from database.conexion import query
-from database.helpers import zona_tenant
+from database.helpers import hoy_negocio, ventana_ts_de_rango, zona_tenant
 
 
 def _filtro_ventana(desde, hasta, columna: str) -> tuple[str, tuple]:
@@ -47,7 +47,8 @@ def resumen_periodo(
     """
     Respuesta única con los KPIs del período: totales de venta/ganancia,
     gastos, ticket promedio, desglose de cobros por método, propinas,
-    depósitos por terminal y top de productos. Todo agregado en SQL.
+    depósitos por terminal, top de productos y top de categorías. Todo
+    agregado en SQL.
     """
     f_v, p_v = _filtro_ventana(desde_ts, hasta_ts, "fecha_ts")
 
@@ -94,8 +95,10 @@ def resumen_periodo(
         "COALESCE(SUM((pg->>'monto')::numeric) FILTER (WHERE pg->>'metodo' = 'tarjeta_debito'), 0) AS tarjeta_debito, "
         "COALESCE(SUM((pg->>'monto')::numeric) FILTER (WHERE pg->>'metodo' = 'tarjeta_credito'), 0) AS tarjeta_credito, "
         "COALESCE(SUM((pg->>'monto')::numeric) FILTER (WHERE pg->>'metodo' = 'puntos'), 0) AS puntos, "
+        # 'puntos' tiene su propio rubro: excluirlo de 'otros' evita contarlo
+        # dos veces (antes caía también en no_registrado).
         "COALESCE(SUM((pg->>'monto')::numeric) FILTER (WHERE pg IS NOT NULL AND COALESCE(pg->>'metodo', '') NOT IN "
-        "('efectivo', 'tarjeta_debito', 'tarjeta_credito')), 0) AS otros_metodos "
+        "('efectivo', 'tarjeta_debito', 'tarjeta_credito', 'puntos')), 0) AS otros_metodos "
         "FROM ordenes o LEFT JOIN LATERAL jsonb_array_elements(" + pg_expr + ") AS pg ON true "
         "WHERE o.tenant_id = %s AND o.estado != 'Anulada'" + _filtro_ventana(desde_ts, hasta_ts, "o.fecha_ts")[0],
         (tenant_id,) + _filtro_ventana(desde_ts, hasta_ts, "o.fecha_ts")[1]
@@ -137,6 +140,37 @@ def resumen_periodo(
         (tenant_id,) + p_v + (limite_top,)
     )
 
+    # ── Top categorías del período ──
+    # Las ventas libres ya traen su propia categoría (ventas.categoria, mig.
+    # 060); el resto sale del pivote producto_categorias y, si no tiene
+    # ninguno, cae a 'General' (mismo fallback que _obtener_categorias_subquery).
+    # Un producto con varias categorías suma su venta en cada una: es una
+    # vista de participación, así que la suma puede superar las ventas totales.
+    top_categorias = query(
+        "SELECT t.cat AS categoria, "
+        "COALESCE(SUM(v.total_venta), 0) AS total, "
+        "COALESCE(SUM(v.ganancia_bruta), 0) AS ganancia, "
+        "COALESCE(SUM(v.cantidad), 0) AS unidades, "
+        "COUNT(*) AS num_ventas "
+        "FROM ventas v "
+        "CROSS JOIN LATERAL unnest("
+        "  CASE "
+        "    WHEN NULLIF(TRIM(v.categoria), '') IS NOT NULL THEN ARRAY[TRIM(v.categoria)]::text[] "
+        "    ELSE COALESCE("
+        "      NULLIF(ARRAY("
+        "        SELECT c.nombre::text FROM producto_categorias pc "
+        "        JOIN categorias c ON c.id = pc.categoria_id "
+        "        WHERE pc.producto_id = v.producto_id AND c.tenant_id = v.tenant_id"
+        "      ), '{}'::text[]), "
+        "      ARRAY['General']::text[]"
+        "    ) "
+        "  END"
+        ") AS t(cat) "
+        "WHERE v.tenant_id = %s AND v.estado != 'Inactivo'" + f_v +
+        " GROUP BY t.cat ORDER BY total DESC LIMIT %s",
+        (tenant_id,) + p_v + (limite_top,)
+    )
+
     total_vendido = float(v["total_vendido"])
     tickets_n = int(tickets or 0)
     return {
@@ -172,7 +206,69 @@ def resumen_periodo(
             }
             for p in top
         ],
+        "top_categorias": [
+            {
+                "categoria": cat["categoria"],
+                "total": float(cat["total"]),
+                "ganancia": float(cat["ganancia"]),
+                "unidades": float(cat["unidades"]),
+                "num_ventas": int(cat["num_ventas"]),
+            }
+            for cat in top_categorias
+        ],
     }
+
+
+def _totales_ventana(tenant_id: str, desde_ts, hasta_ts, desde_d, hasta_d) -> dict:
+    """Totales mínimos de una ventana (ventas, ganancia bruta y gastos pagados)
+    con las MISMAS reglas que resumen_periodo(), para que la comparativa del
+    Resumen no mezcle criterios con los KPIs del período."""
+    f_v, p_v = _filtro_ventana(desde_ts, hasta_ts, "fecha_ts")
+    v = query(
+        "SELECT "
+        "COALESCE(SUM(total_venta) FILTER (WHERE estado != 'Inactivo'), 0) AS total_vendido, "
+        "COALESCE(SUM(ganancia_bruta) FILTER (WHERE estado != 'Inactivo'), 0) AS ganancia_bruta "
+        "FROM ventas WHERE tenant_id = %s" + f_v,
+        (tenant_id,) + p_v
+    )[0]
+
+    f_g, p_g = _filtro_ventana(desde_d, hasta_d, "fecha_negocio")
+    g = query(
+        "SELECT COALESCE(SUM(monto) FILTER (WHERE lower(COALESCE(estado, '')) "
+        "NOT IN ('pendiente', 'descartado')), 0) AS total_gastos "
+        "FROM gastos WHERE Tenant_ID = %s AND eliminado_en IS NULL" + f_g,
+        (tenant_id,) + p_g
+    )[0]
+
+    total_vendido = float(v["total_vendido"])
+    ganancia_bruta = float(v["ganancia_bruta"])
+    total_gastos = float(g["total_gastos"])
+    return {
+        "total_vendido": total_vendido,
+        "ganancia_bruta": ganancia_bruta,
+        "total_gastos": total_gastos,
+        "ganancia_neta": ganancia_bruta - total_gastos,
+    }
+
+
+def periodo_anterior(tenant_id: str, desde_d, hasta_d, todo: bool) -> dict | None:
+    """
+    Totales de la ventana inmediatamente anterior de igual duración, para la
+    comparativa del Resumen. Devuelve None cuando no hay comparación posible:
+    histórico abierto (?todo=true) o rango sin inicio. Un `hasta` abierto se
+    cierra al final del día contable actual (el mismo inicio + duración que
+    pediría la UI para 'desde tal día hasta hoy').
+    """
+    if todo or desde_d is None:
+        return None
+    fin = hasta_d if hasta_d is not None else hoy_negocio(tenant_id) + timedelta(days=1)
+    dias = (fin - desde_d).days
+    if dias <= 0:
+        return None
+    prev_desde = desde_d - timedelta(days=dias)
+    prev_hasta = desde_d
+    desde_ts, hasta_ts = ventana_ts_de_rango(tenant_id, prev_desde, prev_hasta)
+    return _totales_ventana(tenant_id, desde_ts, hasta_ts, prev_desde, prev_hasta)
 
 
 def gastos_periodo(tenant_id: str, desde_d, hasta_d) -> dict:

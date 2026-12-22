@@ -55,11 +55,15 @@ def resumen(
     limite_top: int = 10,
     tenant_id: str = Depends(requiere_permiso_tenant("estadisticas")),
 ):
-    """KPIs del período calculados en SQL (respuestas, no renglones)."""
+    """KPIs del período calculados en SQL (respuestas, no renglones).
+    Incluye `anterior` (ventana previa de igual duración) para la comparativa
+    del hero; es None con histórico abierto o sin inicio de rango."""
     limite_top = max(1, min(limite_top, _LIMITE_TOP_MAX))
     d, h = _rango_o_todo(tenant_id, desde, hasta, todo)
     desde_ts, hasta_ts = ventana_ts_de_rango(tenant_id, d, h)
-    return stats.resumen_periodo(tenant_id, desde_ts, hasta_ts, d, h, limite_top)
+    datos = stats.resumen_periodo(tenant_id, desde_ts, hasta_ts, d, h, limite_top)
+    datos["anterior"] = stats.periodo_anterior(tenant_id, d, h, todo)
+    return datos
 
 
 @router.get("/serie")
