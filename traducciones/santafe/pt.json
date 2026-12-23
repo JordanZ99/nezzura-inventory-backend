@@ -1,0 +1,248 @@
+{
+  "config": {
+    "titulo": "Cardápio",
+    "mensaje_cierre": "OBRIGADO PELA SUA VISITA"
+  },
+  "hero": {
+    "el_mukl61oxgauf": { "texto": "SANTA FÉ" },
+    "el_muklk6ojt0pa": { "texto": "VER O CARDÁPIO" },
+    "el_mukn8b9ojn86": { "texto": "O recanto da grelha" },
+    "el_muw77p5ze2o8": { "texto": "COMO CHEGAR" },
+    "el_mukpt7nkbe5t": { "texto": "Santa Fé" },
+    "el_mukptvjiu2t8": { "texto": "O recanto da grelha" },
+    "el_mukpv6g4t9ut": { "texto": "Ver o cardápio" }
+  },
+  "categorias": {
+    "Del Rancho": {
+      "nombre": "Especialidades do rancho",
+      "titulo": "Especialidades do rancho",
+      "nota": ""
+    },
+    "Complementos": {
+      "nombre": "Acompanhamentos",
+      "titulo": "Para acompanhar seus pratos",
+      "nota": ""
+    },
+    "Bebidas": {
+      "nombre": "Bebidas",
+      "titulo": "Para acompanhar seus pratos",
+      "nota": ""
+    },
+    "Coctelería": {
+      "nombre": "Coquetéis",
+      "titulo": "Para acompanhar seus pratos",
+      "nota": ""
+    },
+    "Postres": {
+      "nombre": "Sobremesas",
+      "titulo": "Sobremesa",
+      "nota": "Não perca nossa deliciosa sobremesa da casa."
+    },
+    "Entradas": {
+      "nombre": "Entradas",
+      "titulo": "Para abrir o apetite",
+      "nota": ""
+    },
+    "Tacos Gourmet": {
+      "nombre": "Tacos gourmet",
+      "titulo": "Nossos tacos gourmet",
+      "nota": "Marinados com nossa receita secreta, que dá aos nossos tacos mais maciez e um sabor único."
+    },
+    "Hamburguesas y Hot Dogs": {
+      "nombre": "Hambúrgueres e cachorros-quentes",
+      "titulo": "Hambúrgueres e cachorros-quentes",
+      "nota": "A carne de todos os nossos hambúrgueres segue a receita da Vovó Aurora. Você não pode deixar de prová-los! São acompanhados de batatas fritas com queijo parmesão.\n\nVencedor do Melhor Cachorro-Quente de Chetumal 2025, receita exclusiva da Santa Fe. Escolha entre salsicha de peru ou de carne bovina, envolta em bacon crocante, abraçada por uma tortilha de farinha empanada e dourada na medida certa, até atingir uma textura irresistível. É coroado com coco ralado e queijo bola, e realçado com um delicado toque de molho ponzu e nosso creme especial da casa."
+    }
+  },
+  "productos": {
+    "Agua Mineral": {
+      "nombre": "Água mineral"
+    },
+    "Agua Natural Embotellada": {
+      "nombre": "Água natural engarrafada"
+    },
+    "Aguacate 200 grs": {
+      "nombre": "Abacate 200 g",
+      "descripcion": "Abacate fresco em fatias"
+    },
+    "Americana (150 grs)": {
+      "nombre": "Americana (150 g)",
+      "descripcion": "Macio e de sabor intenso. Queijo cheddar + bacon + maionese Macha."
+    },
+    "Arrachera 100 grs": {
+      "nombre": "Arrachera 100 g",
+      "descripcion": "Arrachera extra para o seu prato"
+    },
+    "Arrachera de Res (300 grs)": {
+      "nombre": "Arrachera de carne bovina (300 g)",
+      "descripcion": "Arrachera de carne bovina prime macia e suculenta, grelhada na hora. Marinada para realçar o sabor, acompanhada de cebolas salteadas e pimentão tostado, proporcionando o equilíbrio perfeito entre tradição e personalidade."
+    },
+    "Atún Aleta Amarilla (200 grs)": {
+      "nombre": "Atum albacora (200 g)",
+      "descripcion": "Atum albacora fresco selado no ponto perfeito, servido sobre um leito de purê de batata e coberto com um delicado molho de soja com manteiga e um toque cítrico de suco de laranja que realça cada mordida."
+    },
+    "Azteca (150 grs)": {
+      "nombre": "Azteca (150 g)",
+      "descripcion": "Muito mexicano. Mix de queijos + feijão + guacamole + chorizo + maionese Macha."
+    },
+    "Café Americano": {
+      "nombre": "Café americano"
+    },
+    "Camarones 80 grs": {
+      "nombre": "Camarões 80 g",
+      "descripcion": "Camarões extras para o seu prato"
+    },
+    "Chicken Pro (150 grs)": {
+      "descripcion": "Leve e crocante. Frango grelhado + queijo cheddar + bacon picado + anéis de cebola + maionese chipotle."
+    },
+    "Coca-Cola Cero": {
+      "nombre": "Coca-Cola Zero"
+    },
+    "Ensalada Mixta": {
+      "nombre": "Salada mista",
+      "descripcion": "Seleção fresca de alface, cenoura, tomate, cebola e jicama crocante, tudo acompanhado de um molho de vinagre e mostarda que traz notas doces, perfeitamente equilibradas, realçando a frescura natural de cada ingrediente."
+    },
+    "Filete de Pescado Blanco (200 grs)": {
+      "nombre": "Filé de peixe branco (200 g)",
+      "descripcion": "Filé de peixe branco fresco, preparado como você preferir: empanado, ao alho ou ao molho de alho. Acompanhado de legumes frescos que fazem deste um prato delicado, equilibrado e cheio de sabor, com o toque distintivo de Santa Fé."
+    },
+    "Frijoles Refritos 200 grs": {
+      "nombre": "Feijão refrito 200 g",
+      "descripcion": "Feijão refrito da casa"
+    },
+    "Guacamole (350 grs)": {
+      "nombre": "Guacamole (350 g)",
+      "descripcion": "Preparado na hora e com os complementos de sua escolha: cebola, tomate, limão, coentro, jalapeño."
+    },
+    "Hawaiana (150 grs)": {
+      "nombre": "Havaiana (150 g)",
+      "descripcion": "Fresca e suculenta. Abacaxi + presunto + queijo cheddar + molho de abacaxi com habanero."
+    },
+    "Jugo de Carne (300 ml)": {
+      "nombre": "Suco de carne (300 ml)",
+      "descripcion": "Preparado com o caldo de cortes suculentos de carne bovina e temperado com a receita secreta da Santa Fe."
+    },
+    "Licor del 43": {
+      "nombre": "Licor 43"
+    },
+    "Limonada Mineral": {
+      "nombre": "Limonada mineral"
+    },
+    "Limonada Natural": {
+      "nombre": "Limonada natural"
+    },
+    "Milanesa Empanizada de Pollo (200 grs)": {
+      "nombre": "Milanesa empanada de frango (200 g)",
+      "descripcion": "Difícil não provar. Peito de frango suculento empanado na hora e dourado até obter uma casquinha crocante e bem temperada. Acompanhado de batatas fritas."
+    },
+    "Mr. Hot Dog c/ Salchicha de Pavo": {
+      "nombre": "Mr. Hot Dog com salsicha de peru"
+    },
+    "Mr. Hot Dog c/ Salchicha de Res": {
+      "nombre": "Mr. Hot Dog com salsicha de carne bovina"
+    },
+    "New York (300 grs)": {
+      "descripcion": "Muita firmeza e sabor. Corte macio e de sabor intenso, assado na grelha em fogo baixo e acompanhado de batatas fritas com parmesão."
+    },
+    "Papas a la Francesa (230 grs)": {
+      "nombre": "Batatas fritas (230 g)",
+      "descripcion": "Finas e crocantes com um toque de queijo parmesão."
+    },
+    "Pasta Blanca a los 4 Quesos": {
+      "nombre": "Massa branca aos 4 queijos",
+      "descripcion": "Massa al dente coberta com um molho sedoso preparado com vinho branco, creme de leite e uma deliciosa mistura de quatro queijos, derretidos lentamente até atingir um equilíbrio intenso e elegante. Servida com queijo parmesão e ervas finas. Você não pode deixar de provar!"
+    },
+    "Pechuga de Pollo 150 grs": {
+      "nombre": "Peito de frango 150 g",
+      "descripcion": "Peito de frango extra para o seu prato"
+    },
+    "Pechuga de Pollo a la Plancha (250 grs)": {
+      "nombre": "Peito de frango grelhado (250 g)",
+      "descripcion": "Para manter a linha. Peito de frango macio grelhado até o selado perfeito. Acompanhado de salada fresca."
+    },
+    "Picaña de Res (300 grs)": {
+      "nombre": "Picanha bovina (300 g)",
+      "descripcion": "Caráter forte e defumado. Deliciosa picanha bovina, assada e selada na grelha em fogo baixo para manter a suculência e o sabor. Temperada com um adobo de pimentas secas e acompanhada de nossas deliciosas batatas bolinha."
+    },
+    "Postre de la Casa": {
+      "nombre": "Sobremesa da casa"
+    },
+    "Quesadillas con Chistorra (3 pzs)": {
+      "nombre": "Quesadillas com chistorra (3 un.)",
+      "descripcion": "Tortilhas de farinha recheadas com bastante queijo derretido e chistorra espanhola, acompanhadas de um leque de guacamole."
+    },
+    "Rib Eye (300 grs)": {
+      "descripcion": "Macio e suculento. Corte bovino suculento selado na grelha para manter os sucos e realçar o sabor. Acompanhado de nossos deliciosos nopales e cebola ao alho."
+    },
+    "Ron Bacardi Blanco": {
+      "nombre": "Rum Bacardi branco"
+    },
+    "Salmón del Pacífico (200 grs)": {
+      "nombre": "Salmão do Pacífico (200 g)",
+      "descripcion": "Delicioso salmão do Pacífico cozido com cuidado para manter a suculência e o sabor natural. Acompanhado de legumes orientais salteados na manteiga, alho e ervas finas, que fazem deste prato uma verdadeira delícia."
+    },
+    "Santa Fe Deluxe (150 grs)": {
+      "descripcion": "Doce e cremoso. Mix de queijos + cebola caramelizada + maionese de jalapeño."
+    },
+    "Sopa de Tortilla (300 ml)": {
+      "nombre": "Sopa de tortilha (300 ml)",
+      "descripcion": "Receita tradicional mexicana, preparada em fogo baixo e acompanhada de tirinhas crocantes de tortilha, abacate, queijo panela e creme de leite fresco."
+    },
+    "Taco al Pastor": {
+      "descripcion": "Tradicional mexicano. Carne de porco marinada por horas em uma mistura de pimentas, especiarias e urucum. Assada lentamente, com cuidado para obter uma textura macia e suculenta. Servida em tortilha de milho e acompanhada de pedaços de abacaxi assado, cebola, coentro e limão fresco, criando o equilíbrio perfeito entre sabores doces, cítricos e picantes. Um clássico da culinária mexicana com o selo de qualidade Santa Fe El Rincón del Asador."
+    },
+    "Taco de Arrachera": {
+      "nombre": "Taco de arrachera",
+      "descripcion": "Macio e suculento. Delicioso taco de arrachera prime, servido em tortilha de milho e acompanhado de abacate e cebola salteada, que realçam o autêntico sabor da grelha, com um toque gourmet."
+    },
+    "Taco de Bistec": {
+      "nombre": "Taco de bife",
+      "descripcion": "Sabor intenso. Bife prime em tiras servido em tortilha de milho, sobre feijão refrito e coberto com queijo asadero."
+    },
+    "Taco de Camarones Tempura": {
+      "nombre": "Taco de camarões em tempurá",
+      "descripcion": "Fresco, aromático e levemente picante. Camarões em tempurá, douradinhos e crocantes, servidos em tortilha de farinha, leito de alface fresca fatiada e acompanhados de cebola roxa em conserva, um toque de maionese Macha e coentro fresco."
+    },
+    "Taco de Chuleta": {
+      "nombre": "Taco de costeleta",
+      "descripcion": "Doce e defumado. Servido em tortilha de milho, coberto com cebola caramelizada e um toque de molho de abacaxi com habanero."
+    },
+    "Taco de Discada Norteña": {
+      "nombre": "Taco de discada nortenha",
+      "descripcion": "Você não vai conseguir comer só um! Receita tradicional do norte do México, que combina cortes selecionados de carne bovina, porco, chorizo, chistorra e bacon, salteados lentamente com cebola, pimentões, cerveja e outros ingredientes, até obter uma mistura suculenta e de sabores únicos."
+    },
+    "Taco de New York al Vino Tinto": {
+      "nombre": "Taco de New York ao vinho tinto",
+      "descripcion": "Doce e elegante. Bife New York servido em tortilha de milho e acompanhado de cebola caramelizada no vinho tinto."
+    },
+    "Taco de Pescado Empanizado": {
+      "nombre": "Taco de peixe empanado",
+      "descripcion": "Dourado por fora, suculento por dentro. Filé de peixe branco empanado crocante, servido em tortilha de farinha e acompanhado de repolho roxo, regado com óleo Macha e coentro fresco."
+    },
+    "Taco de Picaña": {
+      "nombre": "Taco de picanha",
+      "descripcion": "Sabor elegante e gourmet. Picanha em tiras servida em tortilha de milho, temperada com adobo de pimentas secas e molho da casa, acompanhada de cebolinha e coentro."
+    },
+    "Taco de Rib Eye": {
+      "nombre": "Taco de rib eye",
+      "descripcion": "Macio e intenso. Rib eye em tiras servido em tortilha de milho, acompanhado de nopales em juliana, cebola, pimenta guajillo e um toque de coentro."
+    },
+    "Vaso Chelado": {
+      "nombre": "Copo chelado"
+    },
+    "Vaso Michelado": {
+      "nombre": "Copo michelado"
+    },
+    "Whisky Etiqueta Negra": {
+      "nombre": "Whisky rótulo preto"
+    },
+    "Whisky Etiqueta Roja": {
+      "nombre": "Whisky rótulo vermelho"
+    }
+  },
+  "variaciones": {
+    "207": "Ao alho",
+    "208": "Ao molho de alho",
+    "209": "Empanado"
+  }
+}
