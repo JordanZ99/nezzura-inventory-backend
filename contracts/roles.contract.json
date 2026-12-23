@@ -12,7 +12,7 @@
     },
     "autorizacion": "Desde la fase 4 todos los endpoints de /roles/ exigen sesión de empleado + permiso `empleados` (o bootstrap con modo_empleados=true y 0 empleados). Con modo_empleados=false el JWT del dueño equivale a propietario.",
     "permisos_enum": [
-      "pos", "mesas", "cocina", "cancelar_ordenes", "mesas_gestionar",
+      "pos", "mesas", "turnos", "cocina", "cancelar_ordenes", "mesas_gestionar",
       "inventario", "estadisticas", "gastos", "clientes", "cobros",
       "ordenes", "empleados", "ajustes"
     ],

@@ -29,6 +29,9 @@ from database.conexion import get_conn, release_conn, query
 PERMISOS = (
     "pos",
     "mesas",
+    # Turnos de caja (096): permiso explícito para abrir/cerrar/corregir el
+    # arqueo. Antes bastaba `pos` o `mesas`, así que un mesero podía abrir turno.
+    "turnos",
     "cocina",
     "cancelar_ordenes",
     "mesas_gestionar",
@@ -107,9 +110,9 @@ def _plantilla(giro: str) -> list[dict]:
                 "nombre": "Gerente",
                 "descripcion": "Todo lo del mesero + Cocina, cancelar órdenes, gestionar mesas, inventario, estadísticas, gastos y empleados.",
                 "permisos": _permisos(
-                    pos=True, mesas=True, cocina=True, cancelar_ordenes=True,
-                    mesas_gestionar=True, inventario=True, estadisticas=True,
-                    gastos=True, clientes=True, empleados=True,
+                    pos=True, mesas=True, turnos=True, cocina=True,
+                    cancelar_ordenes=True, mesas_gestionar=True, inventario=True,
+                    estadisticas=True, gastos=True, clientes=True, empleados=True,
                 ),
                 "interfaz": ["pos", "inventario", "estadisticas", "gastos", "empleados"],
                 "inicio": "/",
@@ -135,8 +138,9 @@ def _plantilla(giro: str) -> list[dict]:
                 "nombre": "Gerente",
                 "descripcion": "Operación completa del negocio: cobros, órdenes, inventario, estadísticas, gastos y empleados.",
                 "permisos": _permisos(
-                    pos=True, inventario=True, estadisticas=True, gastos=True,
-                    clientes=True, cobros=True, ordenes=True, empleados=True,
+                    pos=True, turnos=True, inventario=True, estadisticas=True,
+                    gastos=True, clientes=True, cobros=True, ordenes=True,
+                    empleados=True,
                 ),
                 "interfaz": ["pos", "inventario", "estadisticas", "gastos", "cobros", "ordenes", "empleados"],
                 "inicio": "/",
@@ -162,8 +166,8 @@ def _plantilla(giro: str) -> list[dict]:
             "nombre": "Encargado",
             "descripcion": "POS, inventario, estadísticas, gastos, clientes y empleados.",
             "permisos": _permisos(
-                pos=True, inventario=True, estadisticas=True, gastos=True,
-                clientes=True, empleados=True,
+                pos=True, turnos=True, inventario=True, estadisticas=True,
+                gastos=True, clientes=True, empleados=True,
             ),
             "interfaz": ["pos", "inventario", "estadisticas", "gastos", "empleados"],
             "inicio": "/",

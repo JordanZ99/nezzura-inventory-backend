@@ -232,7 +232,7 @@ def auditar() -> list[str]:
     tiene("stats.py", "gastos_agregados", 'requiere_alguno_tenant("estadisticas", "gastos")')
     tiene("gastos.py", "listar_gastos_paginado", 'requiere_permiso_tenant("gastos")')
     tiene("actividad.py", "listar_actividad", 'requiere_permiso_tenant("estadisticas")')
-    tiene("turnos.py", "abrir", 'requiere_alguno_tenant("pos", "mesas")')
+    tiene("turnos.py", "abrir", 'requiere_permiso_tenant("turnos")')
     tiene("sync.py", "subir", "requiere_sesion_tenant()")
     tiene("trafico.py", "obtener_uso", "requiere_sesion_tenant()")
     tiene("almacenamiento.py", "uso", "requiere_sesion_tenant()")

@@ -1,6 +1,9 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "Contratos del catálogo público, terminales bancarias y turnos de caja. Generado desde backend/schemas/catalogo.py, terminales.py y turnos.py.",
+  "reglas_global": {
+    "autorizacion_turnos": "Todos los endpoints /turnos/* exigen sesión de empleado + permiso `turnos` (migración 096). El Mesero no lo tiene; Dueño y Gerente sí."
+  },
   "entities": {
 
     "ConfigCatalogo": {
