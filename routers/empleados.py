@@ -71,6 +71,8 @@ def crear(
 def verificar(data: VerificarEmpleado, tenant_id: str = Depends(get_tenant_id_supabase)):
     """
     Login del empleado sobre la tablet ya autenticada como el negocio.
+    El PIN identifica al empleado activo (no hace falta elegir nombre); si el
+    PIN coincide con más de uno se rechaza para no iniciar la sesión equivocada.
     Un PIN incorrecto responde 200 con ok=false: es un flujo normal del POS,
     no un error del sistema (el frontend muestra "PIN incorrecto" y lockout).
     """

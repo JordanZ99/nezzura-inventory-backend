@@ -546,16 +546,42 @@ def eliminar_empleado(empleado_id: str, tenant_id: str,
         release_conn(conn)
 
 
-def verificar_empleado(empleado_id: str, tenant_id: str, pin: str) -> dict:
+def _segundos_bloqueo(fila: dict) -> int:
+    """Segundos que faltan del bloqueo de PIN de un empleado (0 = no bloqueado)."""
+    ahora = fila.get("ahora")
+    bloqueado_hasta = fila.get("pin_bloqueado_hasta")
+    if not bloqueado_hasta or not ahora or bloqueado_hasta <= ahora:
+        return 0
+    return max(0, int((bloqueado_hasta - ahora).total_seconds()))
+
+
+def _respuesta_bloqueo(segundos: int) -> dict:
+    minutos = max(1, (segundos + 59) // 60)
+    return {
+        "ok": False, "tipo": "auth",
+        "mensaje": f"Demasiados intentos fallidos. Intenta de nuevo en {minutos} minuto(s).",
+        "segundos_restantes": segundos,
+    }
+
+
+def verificar_empleado(empleado_id: str | None, tenant_id: str, pin: str) -> dict:
     """
     Login de empleado sobre una tablet ya autenticada como el negocio.
 
     Valida el PIN contra el hash PBKDF2 con lockout por intentos fallidos
     (migración 094) y, si es correcto, emite una sesión opaca en
     `sesiones_empleado` (token aleatorio; en BD solo el SHA-256). Devuelve el
-    empleado SIN pin_hash + snapshot de su rol (permisos, interfaz, inicio) +
-    `sesion_token`, `expira_en`, `sesion_horas`. Si está inactivo se rechaza
-    igual que un PIN incorrecto.
+    empleado (identificado por su PIN; `empleado_id` queda opcional por
+    compatibilidad) SIN pin_hash + snapshot de su rol (permisos, interfaz,
+    inicio) + `sesion_token`, `expira_en`, `sesion_horas`. Si está inactivo se
+    rechaza igual que un PIN incorrecto.
+
+    Login solo por PIN (pedido del dueño para la demo): se comparan los hashes
+    de todos los empleados activos del tenant. Si más de uno comparte el PIN se
+    rechaza con un aviso claro en vez de adivinar quién es. Como no hay un
+    empleado objetivo antes de verificar, un PIN que no coincide con nadie suma
+    el intento fallido a todos los empleados activos (lockout compartido de la
+    tablet) y un login correcto limpia todos los contadores.
     """
     pin = (pin or "").strip()
     if not pin:
@@ -565,63 +591,122 @@ def verificar_empleado(empleado_id: str, tenant_id: str, pin: str) -> dict:
     conn = get_conn()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute(
+            campos = (
                 "SELECT e.id, e.nombre, e.rol_id, e.activo, e.creado_en, e.pin_hash, "
                 "       e.pin_intentos, e.pin_bloqueado_hasta, now() AS ahora, "
                 "       r.clave AS rol_clave, r.nombre AS rol_nombre, "
                 "       r.es_propietario, r.permisos, r.interfaz, r.inicio "
                 "FROM empleados e "
                 "LEFT JOIN roles_tenant r ON r.id = e.rol_id AND r.tenant_id = e.tenant_id "
-                "WHERE e.id = %s::uuid AND e.tenant_id = %s FOR UPDATE OF e",
-                (empleado_id, tenant_id),
             )
-            fila = cur.fetchone()
-            if not fila:
-                conn.rollback()
-                return {"ok": False, "tipo": "auth", "mensaje": "Empleado no encontrado"}
-            if not fila["activo"]:
-                conn.rollback()
-                return {"ok": False, "tipo": "auth", "mensaje": "Ese empleado está desactivado"}
-
-            ahora = fila.get("ahora")
-            bloqueado_hasta = fila.get("pin_bloqueado_hasta")
-            if bloqueado_hasta and ahora and bloqueado_hasta > ahora:
-                restante = int((bloqueado_hasta - ahora).total_seconds())
-                minutos = max(1, (restante + 59) // 60)
-                conn.rollback()
-                return {
-                    "ok": False, "tipo": "auth",
-                    "mensaje": f"Demasiados intentos fallidos. Intenta de nuevo en {minutos} minuto(s).",
-                    "segundos_restantes": restante,
-                }
-
-            if not _verificar_hash(pin, fila.get("pin_hash") or ""):
-                intentos = int(fila.get("pin_intentos") or 0) + 1
-                minutos_bloqueo = _minutos_bloqueo(intentos)
-                campos = ["pin_intentos = %s"]
-                params: list = [intentos]
-                if minutos_bloqueo:
-                    campos.append("pin_bloqueado_hasta = now() + make_interval(mins => %s)")
-                    params.append(minutos_bloqueo)
-                params.extend([empleado_id, tenant_id])
+            if empleado_id:
                 cur.execute(
-                    f"UPDATE empleados SET {', '.join(campos)} "
-                    "WHERE id = %s::uuid AND tenant_id = %s",
-                    tuple(params),
+                    f"{campos} WHERE e.id = %s::uuid AND e.tenant_id = %s FOR UPDATE OF e",
+                    (empleado_id, tenant_id),
                 )
-                conn.commit()
-                mensaje = "PIN incorrecto"
-                if minutos_bloqueo:
-                    mensaje = (f"PIN incorrecto. Demasiados intentos: "
-                               f"espera {minutos_bloqueo} minuto(s).")
-                return {"ok": False, "tipo": "auth", "mensaje": mensaje}
+                fila = cur.fetchone()
+                if not fila:
+                    conn.rollback()
+                    return {"ok": False, "tipo": "auth", "mensaje": "Empleado no encontrado"}
+                if not fila["activo"]:
+                    conn.rollback()
+                    return {"ok": False, "tipo": "auth", "mensaje": "Ese empleado está desactivado"}
 
-            # Login correcto: limpia el lockout acumulado.
-            cur.execute(
-                "UPDATE empleados SET pin_intentos = 0, pin_bloqueado_hasta = NULL "
-                "WHERE id = %s::uuid AND tenant_id = %s",
-                (empleado_id, tenant_id),
-            )
+                segundos = _segundos_bloqueo(fila)
+                if segundos:
+                    conn.rollback()
+                    return _respuesta_bloqueo(segundos)
+
+                if not _verificar_hash(pin, fila.get("pin_hash") or ""):
+                    intentos = int(fila.get("pin_intentos") or 0) + 1
+                    minutos_bloqueo = _minutos_bloqueo(intentos)
+                    campos_upd = ["pin_intentos = %s"]
+                    params: list = [intentos]
+                    if minutos_bloqueo:
+                        campos_upd.append("pin_bloqueado_hasta = now() + make_interval(mins => %s)")
+                        params.append(minutos_bloqueo)
+                    params.extend([empleado_id, tenant_id])
+                    cur.execute(
+                        f"UPDATE empleados SET {', '.join(campos_upd)} "
+                        "WHERE id = %s::uuid AND tenant_id = %s",
+                        tuple(params),
+                    )
+                    conn.commit()
+                    mensaje = "PIN incorrecto"
+                    if minutos_bloqueo:
+                        mensaje = (f"PIN incorrecto. Demasiados intentos: "
+                                   f"espera {minutos_bloqueo} minuto(s).")
+                    return {"ok": False, "tipo": "auth", "mensaje": mensaje}
+
+                cur.execute(
+                    "UPDATE empleados SET pin_intentos = 0, pin_bloqueado_hasta = NULL "
+                    "WHERE id = %s::uuid AND tenant_id = %s",
+                    (empleado_id, tenant_id),
+                )
+            else:
+                cur.execute(
+                    f"{campos} WHERE e.tenant_id = %s AND e.activo = true "
+                    "ORDER BY e.creado_en ASC, e.id ASC FOR UPDATE OF e",
+                    (tenant_id,),
+                )
+                filas = cur.fetchall()
+                if not filas:
+                    conn.rollback()
+                    return {"ok": False, "tipo": "auth", "mensaje": "No hay empleados activos en el negocio"}
+
+                coincidencias = [f for f in filas if _verificar_hash(pin, f.get("pin_hash") or "")]
+                if len(coincidencias) > 1:
+                    conn.rollback()
+                    return {
+                        "ok": False, "tipo": "auth",
+                        "mensaje": "Ese PIN está repetido entre varios empleados. Pide al dueño que lo cambie.",
+                    }
+                if not coincidencias:
+                    actualizados = 0
+                    bloqueo_min = None
+                    restantes_bloqueados: list[int] = []
+                    for f in filas:
+                        segundos = _segundos_bloqueo(f)
+                        if segundos:
+                            restantes_bloqueados.append(segundos)
+                            continue
+                        actualizados += 1
+                        intentos = int(f.get("pin_intentos") or 0) + 1
+                        minutos_bloqueo = _minutos_bloqueo(intentos)
+                        if minutos_bloqueo:
+                            bloqueo_min = minutos_bloqueo if bloqueo_min is None else max(bloqueo_min, minutos_bloqueo)
+                        campos_upd = ["pin_intentos = %s"]
+                        params: list = [intentos]
+                        if minutos_bloqueo:
+                            campos_upd.append("pin_bloqueado_hasta = now() + make_interval(mins => %s)")
+                            params.append(minutos_bloqueo)
+                        params.extend([f["id"], tenant_id])
+                        cur.execute(
+                            f"UPDATE empleados SET {', '.join(campos_upd)} "
+                            "WHERE id = %s::uuid AND tenant_id = %s",
+                            tuple(params),
+                        )
+                    conn.commit()
+                    if actualizados == 0 and restantes_bloqueados:
+                        return _respuesta_bloqueo(max(restantes_bloqueados))
+                    mensaje = "PIN incorrecto"
+                    if bloqueo_min:
+                        mensaje = (f"PIN incorrecto. Demasiados intentos: "
+                                   f"espera {bloqueo_min} minuto(s).")
+                    return {"ok": False, "tipo": "auth", "mensaje": mensaje}
+
+                fila = coincidencias[0]
+                segundos = _segundos_bloqueo(fila)
+                if segundos:
+                    conn.rollback()
+                    return _respuesta_bloqueo(segundos)
+
+                # Login correcto: limpia el lockout compartido de la tablet.
+                cur.execute(
+                    "UPDATE empleados SET pin_intentos = 0, pin_bloqueado_hasta = NULL "
+                    "WHERE tenant_id = %s AND activo = true",
+                    (tenant_id,),
+                )
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -629,7 +714,7 @@ def verificar_empleado(empleado_id: str, tenant_id: str, pin: str) -> dict:
     finally:
         release_conn(conn)
 
-    sesion = sesiones_db.crear_sesion(tenant_id, empleado_id)
+    sesion = sesiones_db.crear_sesion(tenant_id, str(fila["id"]))
     return {
         "ok": True,
         "empleado": _fila_publica_verificacion(fila),

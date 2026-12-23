@@ -36,6 +36,11 @@ class ActualizarEmpleado(BaseModel):
 
 
 class VerificarEmpleado(BaseModel):
-    """Login del empleado sobre la tablet ya autenticada con el JWT del negocio."""
-    empleado_id: str
+    """Login del empleado sobre la tablet ya autenticada con el JWT del negocio.
+
+    El PIN identifica por sí solo al empleado activo (la pantalla ya no muestra
+    la nómina). `empleado_id` se conserva opcional por compatibilidad con
+    clientes anteriores.
+    """
     pin: str
+    empleado_id: Optional[str] = None
