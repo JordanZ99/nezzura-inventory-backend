@@ -14,7 +14,7 @@
         "slug": { "type": "string", "description": "Slug único en la URL pública: /catalogo/{slug}" },
         "activo": { "type": "boolean" },
         "tema": { "type": "string", "enum": ["default", "midnightBlack", "strawberry", "cozyYellow"] },
-        "template": { "type": "string", "enum": ["grid-clasico", "menu-carta"] },
+        "template": { "type": "string", "enum": ["grid-clasico", "grid-card", "menu", "menu-fotos"] },
         "titulo": { "type": ["string", "null"] },
         "subtitulo": { "type": ["string", "null"] },
         "mostrar_precios": { "type": "boolean" },
@@ -43,7 +43,7 @@
       "campos_escritura_PATCH": {
         "activo": { "type": ["boolean", "null"] },
         "tema": { "type": ["string", "null"], "enum": ["default", "midnightBlack", "strawberry", "cozyYellow", null] },
-        "template": { "type": ["string", "null"], "enum": ["grid-clasico", "menu-carta", null] },
+        "template": { "type": ["string", "null"], "enum": ["grid-clasico", "grid-card", "menu", "menu-fotos", null] },
         "titulo": { "type": ["string", "null"] },
         "subtitulo": { "type": ["string", "null"] },
         "mostrar_precios": { "type": ["boolean", "null"] },

@@ -7,6 +7,7 @@ class TemplateEnum(str, Enum):
     grid_clasico = "grid-clasico"
     grid_card    = "grid-card"
     menu         = "menu"
+    menu_fotos   = "menu-fotos"
 
 
 class ModoFondoEnum(str, Enum):

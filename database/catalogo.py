@@ -374,7 +374,8 @@ def obtener_catalogo_publico(slug: str) -> dict:
     # Suma el stock de los lotes ligados a cada variación (cada variación
     # lleva su propio inventario).
     variaciones = query("""
-        SELECT p.Producto AS producto, v.id, v.nombre, v.precio, v.foto, v.tamano_cm,
+        SELECT p.Producto AS producto, p.tipo_producto AS tipo_producto,
+               v.id, v.nombre, v.precio, v.foto, v.tamano_cm,
                COALESCE((SELECT SUM(l.Stock_Lote) FROM lotes l
                          WHERE l.variacion_id = v.id AND l.Estado='Activo'
                            AND l.tenant_id = v.tenant_id), 0) AS stock
@@ -385,15 +386,20 @@ def obtener_catalogo_publico(slug: str) -> dict:
     """, (tenant_id,))
     variaciones_por_producto: dict = {}
     for v in variaciones:
-        variaciones_por_producto.setdefault(v["producto"], []).append({
+        item = {
             "id": v["id"],
             "nombre": v["nombre"],
             "precio": float(v["precio"] or 0),
             "foto": v.get("foto") or "",
             # Tamaño propio de la variación (066): pill "X cm" del modal.
             "tamano_cm": float(v["tamano_cm"]) if v.get("tamano_cm") is not None else None,
-            "stock": float(v["stock"] or 0),
-        })
+        }
+        # El stock solo controla disponibilidad en productos de inventario:
+        # compuesto/servicio (sin lotes) nunca deben verse "Agotados" y la
+        # ausencia de `stock` indica al frontend que la variación siempre está.
+        if (v.get("tipo_producto") or "stock") == "stock":
+            item["stock"] = float(v["stock"] or 0)
+        variaciones_por_producto.setdefault(v["producto"], []).append(item)
 
     # 3c. Desglose por PRECIO: lotes activos CON stock agrupados por precio.
     #     El mismo producto comprado a distinto costo sale a distinto precio

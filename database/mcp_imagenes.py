@@ -439,7 +439,7 @@ _CAMPOS_CATALOGO = (
     "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
     "canasta_destino", "canasta_mensaje", "seccion_destacada", "mensaje_cierre",
 )
-_TEMPLATES = ("grid-clasico", "grid-card", "menu")
+_TEMPLATES = ("grid-clasico", "grid-card", "menu", "menu-fotos")
 _BOOLS_CATALOGO = (
     "mostrar_precios", "mostrar_stock", "mostrar_categorias",
     "agrupar_por_categoria", "ocultar_agotados", "activo", "canasta_activada",
