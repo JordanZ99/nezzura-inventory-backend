@@ -18,6 +18,7 @@
 
 from fastapi import APIRouter, HTTPException, Response
 from database.catalogo import obtener_catalogo_publico as obtener_catalogo_publico_dominio
+from database.catalogo_traducciones import obtener_traduccion_publica
 
 router = APIRouter(prefix="/public", tags=["Catálogo Público"])
 
@@ -53,5 +54,22 @@ def obtener_catalogo_publico(slug: str, response: Response):
         raise HTTPException(
             status_code=resultado.get("status", 404),
             detail=resultado.get("mensaje", "Catálogo no encontrado o no activo"),
+        )
+    return resultado
+
+
+@router.get("/catalogo/{slug}/traduccion/{idioma}")
+def obtener_traduccion_catalogo(slug: str, idioma: str, response: Response):
+    """Devuelve el JSON de traducción del contenido de un catálogo público.
+
+    Público (sin JWT): el slug aleatorio resuelve al tenant y el idioma se
+    valida contra los soportados. Solo se sirven traducciones activas.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    resultado = obtener_traduccion_publica(slug, idioma)
+    if resultado.get("ok") is False:
+        raise HTTPException(
+            status_code=resultado.get("status", 404),
+            detail=resultado.get("mensaje", "Traducción no disponible"),
         )
     return resultado

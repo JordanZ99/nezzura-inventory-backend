@@ -14,6 +14,7 @@
 import json
 
 from database.conexion import query, execute
+from database.catalogo_traducciones import obtener_idiomas_publicos
 from database.helpers import _obtener_categorias_subquery
 # Reglas compartidas con el snapshot del Modo Local (database/catalogo_esquema.py).
 # Se importan con sus nombres privados a propósito: los call sites de este
@@ -317,7 +318,9 @@ def obtener_catalogo_publico(slug: str) -> dict:
     from database.catalogo_publicado import obtener_snapshot_publico
     snapshot = obtener_snapshot_publico(tenant_id)
     if snapshot:
-        return _catalogo_desde_snapshot(cfg, snapshot)
+        respuesta = _catalogo_desde_snapshot(cfg, snapshot)
+        respuesta["idiomas"] = obtener_idiomas_publicos(tenant_id)
+        return respuesta
 
     # 2. Productos activos: solo campos públicos.
     #    Se incluye stock_total para que el cliente sepa si hay disponibilidad,
@@ -481,6 +484,9 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "orden_categorias": mapa_orden,
         "categorias_meta": categorias_meta,
         "contacto": _contacto_publico(cfg),
+        # Idiomas activos (migración 104): solo metadatos; el JSON de contenido
+        # se descarga bajo demanda desde /traduccion/{idioma}.
+        "idiomas": obtener_idiomas_publicos(tenant_id),
         # El giro permite a la vista pública usar "Menú" en restaurante y
         # "Catálogo" en el resto (sin exponer el tenant_id).
         "giro": cfg.get("giro") or "tienda",

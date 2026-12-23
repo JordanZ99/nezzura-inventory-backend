@@ -1,0 +1,248 @@
+{
+  "config": {
+    "titulo": "Menu",
+    "mensaje_cierre": "THANK YOU FOR YOUR VISIT"
+  },
+  "hero": {
+    "el_mukl61oxgauf": { "texto": "SANTA FÉ" },
+    "el_muklk6ojt0pa": { "texto": "VIEW THE MENU" },
+    "el_mukn8b9ojn86": { "texto": "The Grill Corner" },
+    "el_muw77p5ze2o8": { "texto": "HOW TO GET HERE" },
+    "el_mukpt7nkbe5t": { "texto": "Santa Fé" },
+    "el_mukptvjiu2t8": { "texto": "The Grill Corner" },
+    "el_mukpv6g4t9ut": { "texto": "View the Menu" }
+  },
+  "categorias": {
+    "Del Rancho": {
+      "nombre": "From the Ranch",
+      "titulo": "From the Ranch",
+      "nota": ""
+    },
+    "Complementos": {
+      "nombre": "Sides",
+      "titulo": "Complete Your Meal",
+      "nota": ""
+    },
+    "Bebidas": {
+      "nombre": "Drinks",
+      "titulo": "To Pair with Your Food",
+      "nota": ""
+    },
+    "Coctelería": {
+      "nombre": "Cocktails",
+      "titulo": "To Pair with Your Food",
+      "nota": ""
+    },
+    "Postres": {
+      "nombre": "Desserts",
+      "titulo": "Dessert",
+      "nota": "Don't miss our delicious house dessert."
+    },
+    "Entradas": {
+      "nombre": "Starters",
+      "titulo": "To Open Your Appetite",
+      "nota": ""
+    },
+    "Tacos Gourmet": {
+      "nombre": "Gourmet Tacos",
+      "titulo": "Our Gourmet Tacos",
+      "nota": "Marinated with our secret recipe, which gives our tacos extra tenderness and a unique flavor."
+    },
+    "Hamburguesas y Hot Dogs": {
+      "nombre": "Burgers & Hot Dogs",
+      "titulo": "Burgers & Hot Dogs",
+      "nota": "The beef for all our burgers follows Grandma Aurora's recipe. You can't miss them! They are served with French fries topped with Parmesan cheese.\n\nWinner of Best Hot Dog in Chetumal 2025, an exclusive Santa Fe recipe. Choose between turkey or beef sausage, wrapped in crispy bacon, hugged by a breaded flour tortilla and golden-brown to perfection for an irresistible texture. Crowned with shredded coconut and ball cheese, and enhanced with a delicate touch of ponzu sauce and our special house cream."
+    }
+  },
+  "productos": {
+    "Agua Mineral": {
+      "nombre": "Mineral Water"
+    },
+    "Agua Natural Embotellada": {
+      "nombre": "Bottled Natural Water"
+    },
+    "Aguacate 200 grs": {
+      "nombre": "Avocado 200 g",
+      "descripcion": "Fresh sliced avocado"
+    },
+    "Americana (150 grs)": {
+      "nombre": "Americana (150 g)",
+      "descripcion": "Tender and intensely flavorful. Cheddar cheese + bacon + Macha mayonnaise."
+    },
+    "Arrachera 100 grs": {
+      "nombre": "Arrachera Skirt Steak 100 g",
+      "descripcion": "Extra arrachera for your dish"
+    },
+    "Arrachera de Res (300 grs)": {
+      "nombre": "Prime Beef Arrachera (300 g)",
+      "descripcion": "Tender, juicy prime beef arrachera grilled to order. Marinated to bring out its flavor, served with sautéed onions and roasted chile for the perfect balance of tradition and character."
+    },
+    "Atún Aleta Amarilla (200 grs)": {
+      "nombre": "Yellowfin Tuna (200 g)",
+      "descripcion": "Fresh yellowfin tuna seared to perfection, served on a bed of mashed potatoes and topped with a delicate soy butter sauce and a citrus touch of orange juice that enhances every bite."
+    },
+    "Azteca (150 grs)": {
+      "nombre": "Azteca (150 g)",
+      "descripcion": "Very Mexican. Cheese blend + beans + guacamole + chorizo + Macha mayonnaise."
+    },
+    "Café Americano": {
+      "nombre": "Americano Coffee"
+    },
+    "Camarones 80 grs": {
+      "nombre": "Shrimp 80 g",
+      "descripcion": "Extra shrimp for your dish"
+    },
+    "Chicken Pro (150 grs)": {
+      "descripcion": "Light and crispy. Grilled chicken + cheddar cheese + chopped bacon + onion rings + chipotle mayonnaise."
+    },
+    "Coca-Cola Cero": {
+      "nombre": "Coca-Cola Zero"
+    },
+    "Ensalada Mixta": {
+      "nombre": "Mixed Salad",
+      "descripcion": "A fresh selection of lettuce, carrot, tomato, onion, and crispy jicama, all topped with a sweet mustard vinaigrette that perfectly balances and enhances the natural freshness of every ingredient."
+    },
+    "Filete de Pescado Blanco (200 grs)": {
+      "nombre": "White Fish Fillet (200 g)",
+      "descripcion": "Fresh white fish fillet, prepared your way: breaded, al ajillo, or al mojo de ajo. Served with fresh vegetables, making this a delicate, balanced, and flavorful dish with Santa Fé's signature touch."
+    },
+    "Frijoles Refritos 200 grs": {
+      "nombre": "Refried Beans 200 g",
+      "descripcion": "House refried beans"
+    },
+    "Guacamole (350 grs)": {
+      "nombre": "Guacamole (350 g)",
+      "descripcion": "Made to order with your choice of toppings: onion, tomato, lime, cilantro, jalapeño."
+    },
+    "Hawaiana (150 grs)": {
+      "nombre": "Hawaiian (150 g)",
+      "descripcion": "Fresh and juicy. Pineapple + ham + Cheddar cheese + habanero pineapple sauce."
+    },
+    "Jugo de Carne (300 ml)": {
+      "nombre": "Beef Juice (300 ml)",
+      "descripcion": "Prepared from the juices of tender beef cuts and seasoned with Santa Fe's secret recipe."
+    },
+    "Licor del 43": {
+      "nombre": "Licor 43"
+    },
+    "Limonada Mineral": {
+      "nombre": "Mineral Lemonade"
+    },
+    "Limonada Natural": {
+      "nombre": "Natural Lemonade"
+    },
+    "Milanesa Empanizada de Pollo (200 grs)": {
+      "nombre": "Breaded Chicken Cutlet (200 g)",
+      "descripcion": "Hard to resist. Juicy chicken breast breaded to order and golden-fried for a crispy, well-seasoned crust. Served with French fries."
+    },
+    "Mr. Hot Dog c/ Salchicha de Pavo": {
+      "nombre": "Mr. Hot Dog with Turkey Sausage"
+    },
+    "Mr. Hot Dog c/ Salchicha de Res": {
+      "nombre": "Mr. Hot Dog with Beef Sausage"
+    },
+    "New York (300 grs)": {
+      "descripcion": "Firm texture and bold flavor. A tender, intensely flavored cut, slow-grilled and served with Parmesan French fries."
+    },
+    "Papas a la Francesa (230 grs)": {
+      "nombre": "French Fries (230 g)",
+      "descripcion": "Thin and crispy with a touch of Parmesan cheese."
+    },
+    "Pasta Blanca a los 4 Quesos": {
+      "nombre": "Four-Cheese White Pasta",
+      "descripcion": "Al dente pasta coated in a silky sauce made with white wine, cream, and an exquisite blend of four cheeses, slowly melted to achieve an intense and elegant balance. Finished with Parmesan cheese and fine herbs. Don't miss it!"
+    },
+    "Pechuga de Pollo 150 grs": {
+      "nombre": "Chicken Breast 150 g",
+      "descripcion": "Extra chicken breast for your dish"
+    },
+    "Pechuga de Pollo a la Plancha (250 grs)": {
+      "nombre": "Grilled Chicken Breast (250 g)",
+      "descripcion": "Keeping it light. Tender chicken breast grilled to a perfect sear. Served with a fresh salad."
+    },
+    "Picaña de Res (300 grs)": {
+      "nombre": "Beef Picanha (300 g)",
+      "descripcion": "Bold, smoky character. Delicious beef picanha, slow-roasted and seared on the grill to preserve its juiciness and flavor. Seasoned with a dry chile adobo and served with our delicious baby potatoes."
+    },
+    "Postre de la Casa": {
+      "nombre": "House Dessert"
+    },
+    "Quesadillas con Chistorra (3 pzs)": {
+      "nombre": "Quesadillas with Chistorra (3 pcs)",
+      "descripcion": "Flour tortillas filled with plenty of melted cheese and Spanish chistorra, served with a fan of guacamole."
+    },
+    "Rib Eye (300 grs)": {
+      "descripcion": "Tender and juicy. A juicy beef cut seared on the grill to lock in its juices and enhance its flavor. Served with our delicious nopales and garlic onion."
+    },
+    "Ron Bacardi Blanco": {
+      "nombre": "Bacardi White Rum"
+    },
+    "Salmón del Pacífico (200 grs)": {
+      "nombre": "Pacific Salmon (200 g)",
+      "descripcion": "Exquisite Pacific salmon carefully cooked to preserve its juiciness and natural flavor. Served with sautéed Asian vegetables in butter, garlic, and fine herbs, making this dish a true delight."
+    },
+    "Santa Fe Deluxe (150 grs)": {
+      "descripcion": "Sweet and creamy. Cheese blend + caramelized onion + jalapeño mayonnaise."
+    },
+    "Sopa de Tortilla (300 ml)": {
+      "nombre": "Tortilla Soup (300 ml)",
+      "descripcion": "Traditional Mexican recipe, slow-cooked and topped with crispy tortilla strips, avocado, panela cheese, and fresh cream."
+    },
+    "Taco al Pastor": {
+      "descripcion": "Traditional Mexican. Pork marinated for hours in a blend of chiles, spices, and achiote. Slow-roasted to achieve a tender, juicy texture. Served on a corn tortilla with roasted pineapple, onion, cilantro, and fresh lime, creating the perfect balance of sweet, citrusy, and spicy flavors. A classic of Mexican cuisine with the quality seal of Santa Fe El Rincón del Asador."
+    },
+    "Taco de Arrachera": {
+      "nombre": "Arrachera Taco",
+      "descripcion": "Tender and juicy. A delicious prime arrachera taco served on a corn tortilla with avocado and sautéed onion, highlighting the authentic grill flavor with a gourmet touch."
+    },
+    "Taco de Bistec": {
+      "nombre": "Steak Taco",
+      "descripcion": "Bold flavor. A prime steak cut served on a corn tortilla over refried beans and topped with asadero cheese."
+    },
+    "Taco de Camarones Tempura": {
+      "nombre": "Tempura Shrimp Taco",
+      "descripcion": "Fresh, aromatic, and slightly spicy. Golden, crispy tempura shrimp served on a flour tortilla over a bed of shredded fresh lettuce, accompanied by pickled red onion, a touch of Macha mayonnaise, and fresh cilantro."
+    },
+    "Taco de Chuleta": {
+      "nombre": "Pork Chop Taco",
+      "descripcion": "Sweet and smoky. Served on a corn tortilla, topped with caramelized onion and a touch of habanero pineapple sauce."
+    },
+    "Taco de Discada Norteña": {
+      "nombre": "Northern-Style Discada Taco",
+      "descripcion": "You won't be able to eat just one! Traditional northern Mexican recipe combining selected cuts of beef, pork, chorizo, chistorra, and bacon, slowly sautéed with onion, peppers, beer, and other ingredients until you get a juicy blend with unique flavors."
+    },
+    "Taco de New York al Vino Tinto": {
+      "nombre": "New York Red Wine Taco",
+      "descripcion": "Sweet and elegant. A New York strip cut served on a corn tortilla with red-wine caramelized onion."
+    },
+    "Taco de Pescado Empanizado": {
+      "nombre": "Breaded Fish Taco",
+      "descripcion": "Golden outside, juicy inside. Crispy breaded white fish fillet served on a flour tortilla with red cabbage, drizzled with Macha oil and fresh cilantro."
+    },
+    "Taco de Picaña": {
+      "nombre": "Picanha Taco",
+      "descripcion": "Elegant gourmet flavor. A picanha cut served on a corn tortilla, seasoned with a dry chile adobo and house dressing, accompanied by onion and cilantro."
+    },
+    "Taco de Rib Eye": {
+      "nombre": "Rib Eye Taco",
+      "descripcion": "Tender and bold. A Rib Eye cut served on a corn tortilla, accompanied by julienned nopales, onion, guajillo chile, and a touch of cilantro."
+    },
+    "Vaso Chelado": {
+      "nombre": "Chelado Glass"
+    },
+    "Vaso Michelado": {
+      "nombre": "Michelada Glass"
+    },
+    "Whisky Etiqueta Negra": {
+      "nombre": "Black Label Whisky"
+    },
+    "Whisky Etiqueta Roja": {
+      "nombre": "Red Label Whisky"
+    }
+  },
+  "variaciones": {
+    "207": "Garlic Oil",
+    "208": "Garlic Mojo",
+    "209": "Breaded"
+  }
+}
