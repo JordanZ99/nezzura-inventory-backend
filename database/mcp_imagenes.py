@@ -367,7 +367,8 @@ def config_catalogo(tenant_id: str) -> dict:
             "COALESCE(canasta_activada, false) AS canasta_activada, "
             "COALESCE(canasta_destino, 'whatsapp') AS canasta_destino, "
             "COALESCE(canasta_mensaje, '') AS canasta_mensaje, "
-            "COALESCE(seccion_destacada, '') AS seccion_destacada "
+            "COALESCE(seccion_destacada, '') AS seccion_destacada, "
+            "COALESCE(mensaje_cierre, '') AS mensaje_cierre "
             "FROM catalogo_config WHERE tenant_id = %s LIMIT 1",
             (tenant_id,),
         )
@@ -395,6 +396,7 @@ def config_catalogo(tenant_id: str) -> dict:
             "canasta_destino": "whatsapp",
             "canasta_mensaje": "",
             "seccion_destacada": "",
+            "mensaje_cierre": "",
             "nota": "El negocio no configuró su catálogo todavía: usa fotos 1:1 (cuadradas).",
         }
 
@@ -421,6 +423,7 @@ def config_catalogo(tenant_id: str) -> dict:
         "canasta_destino": str(cfg.get("canasta_destino") or "whatsapp"),
         "canasta_mensaje": str(cfg.get("canasta_mensaje") or ""),
         "seccion_destacada": str(cfg.get("seccion_destacada") or ""),
+        "mensaje_cierre": str(cfg.get("mensaje_cierre") or ""),
         "nota": (
             "Genera o elige las fotos en esta proporción; adjuntar_imagen con "
             "encaje 'marco' ya rellena el borde hasta ella automáticamente."
@@ -434,7 +437,7 @@ _CAMPOS_CATALOGO = (
     "template", "titulo", "subtitulo", "tema", "mostrar_precios", "mostrar_stock",
     "mostrar_categorias", "agrupar_por_categoria", "columnas_movil",
     "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
-    "canasta_destino", "canasta_mensaje", "seccion_destacada",
+    "canasta_destino", "canasta_mensaje", "seccion_destacada", "mensaje_cierre",
 )
 _TEMPLATES = ("grid-clasico", "grid-card", "menu")
 _BOOLS_CATALOGO = (
@@ -489,6 +492,11 @@ def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
             s = str(v if v is not None else "").strip()
             if len(s) > 120:
                 return None, "seccion_destacada no puede pasar de 120 caracteres."
+            out[k] = s
+        elif k == "mensaje_cierre":
+            s = str(v if v is not None else "").strip()
+            if len(s) > 160:
+                return None, "mensaje_cierre no puede pasar de 160 caracteres."
             out[k] = s
     return out, None
 

@@ -72,3 +72,7 @@ class ActualizarCatalogo(BaseModel):
     # Sección destacada de la plantilla Menú (migración 100): nombre de una
     # categoría que se dibuja dentro del panel marmoleado; vacío = ninguna.
     seccion_destacada: Optional[str] = Field(None, max_length=120)
+    # Mensaje grande al final del menú (migración 101): vacío = no se muestra.
+    mensaje_cierre: Optional[str] = Field(None, max_length=160)
+    # Logo transparente de la portada editorial (migración 102): vacío = logo normal.
+    portada_logo_url: Optional[str] = None

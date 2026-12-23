@@ -29,6 +29,7 @@ from database.productos import (
 from database.categorias import (
     eliminar_categoria_de_productos, listar_categorias, renombrar_categoria,
     crear_categoria, toggle_visibilidad_categoria, reordenar_categorias,
+    actualizar_categoria_catalogo,
 )
 from database.variaciones import (
     listar_variaciones_producto, crear_variacion, actualizar_variacion, eliminar_variacion,
@@ -50,6 +51,7 @@ from schemas.inventario import (
     ActualizarLote,
     CrearCategoria,
     RenombrarCategoria,
+    ActualizarCategoriaCatalogo,
     BorrarImagen,
     NuevaVariacion,
     ActualizarVariacion,
@@ -316,6 +318,21 @@ def editar_categoria(categoria: str, data: RenombrarCategoria, tenant_id: str = 
 def borrar_categoria(categoria: str, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
     """Elimina una categoría de todos los productos del tenant."""
     return eliminar_categoria_de_productos(categoria, tenant_id)
+
+
+@router.patch("/categoria/{categoria}/catalogo")
+def editar_categoria_catalogo(
+    categoria: str,
+    data: ActualizarCategoriaCatalogo,
+    tenant_id: str = Depends(requiere_permiso_tenant("inventario")),
+):
+    """
+    Guarda el título público y la nota de sección de una categoría en el
+    template Menú (migración 101). No cambia el nombre interno de la categoría.
+    """
+    return actualizar_categoria_catalogo(
+        categoria, data.titulo_publico, data.nota, tenant_id
+    )
 
 
 @router.patch("/categoria/{categoria}/visibilidad")

@@ -560,7 +560,8 @@ def bajar_delta(tenant_id: str, desde) -> dict:
             productos = [dict(f) for f in cur.fetchall()]
 
             cur.execute(
-                "SELECT nombre, slug, orden, visible_en_catalogo FROM categorias "
+                "SELECT nombre, slug, orden, visible_en_catalogo, titulo_publico, nota "
+                "FROM categorias "
                 "WHERE tenant_id = %s AND updated_at > %s AND updated_at <= %s ORDER BY updated_at ASC",
                 (tenant_id, desde_eff, cursor),
             )

@@ -173,13 +173,18 @@
       "campos_lectura": {
         "nombre": { "type": "string" },
         "tenant_id": { "type": "string", "format": "uuid" },
-        "visible": { "type": "boolean", "default": true }
+        "visible": { "type": "boolean", "default": true },
+        "titulo_publico": { "type": "string", "description": "Título visible en el menú (mig 101); vacío = usar el nombre" },
+        "nota": { "type": "string", "description": "Nota bajo el título de la sección en el menú (mig 101)" },
+        "orden": { "type": ["integer", "null"], "description": "Orden manual para el drag & drop del catálogo" }
       },
       "campos_escritura_POST": {
         "nombre": { "type": "string", "required": true, "minLength": 1 }
       },
       "campos_escritura_PUT": {
-        "nuevo_nombre": { "type": "string", "required": true, "minLength": 1 }
+        "nuevo_nombre": { "type": "string", "required": true, "minLength": 1 },
+        "titulo_publico": { "type": ["string", "null"], "maxLength": 80 },
+        "nota": { "type": ["string", "null"], "maxLength": 1200 }
       }
     },
 

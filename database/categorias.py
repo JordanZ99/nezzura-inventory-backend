@@ -23,11 +23,14 @@ def listar_categorias(tenant_id: str) -> list[dict]:
             c.slug,
             c.visible_en_catalogo,
             c.orden,
+            c.titulo_publico,
+            c.nota,
             COUNT(pc.producto_id) AS total_productos
         FROM categorias c
         LEFT JOIN producto_categorias pc ON pc.categoria_id = c.id
         WHERE c.tenant_id = %s
-        GROUP BY c.id, c.nombre, c.slug, c.visible_en_catalogo, c.orden
+        GROUP BY c.id, c.nombre, c.slug, c.visible_en_catalogo, c.orden,
+                 c.titulo_publico, c.nota
         ORDER BY c.orden ASC NULLS LAST, c.nombre ASC
     """, (tenant_id,))
 
@@ -136,6 +139,50 @@ def eliminar_categoria_de_productos(categoria: str, tenant_id: str) -> dict:
         "ok": True,
         "categoria_eliminada": categoria,
         "productos_actualizados": actualizados
+    }
+
+
+def actualizar_categoria_catalogo(
+    categoria: str,
+    titulo_publico: str | None,
+    nota: str | None,
+    tenant_id: str,
+) -> dict:
+    """
+    Guarda los textos públicos de una categoría para la plantilla Menú
+    (migración 101): `titulo_publico` reemplaza al nombre solo en el menú y
+    `nota` es el texto bajo el título de la sección. None = conservar el valor
+    actual; '' = quitarlo.
+    """
+    categoria = categoria.strip()
+    fila = query(
+        "SELECT id, titulo_publico, nota FROM categorias "
+        "WHERE nombre = %s AND tenant_id = %s",
+        (categoria, tenant_id),
+    )
+    if not fila:
+        return {"ok": False, "mensaje": f"Categoría '{categoria}' no encontrada"}
+
+    titulo = (fila[0]["titulo_publico"] or "") if titulo_publico is None else titulo_publico.strip()
+    texto_nota = (fila[0]["nota"] or "") if nota is None else nota.strip()
+    if len(titulo) > 80:
+        return {"ok": False, "mensaje": "El título del menú no puede pasar de 80 caracteres"}
+    if len(texto_nota) > 1200:
+        return {"ok": False, "mensaje": "La nota de la categoría no puede pasar de 1200 caracteres"}
+
+    execute(
+        "UPDATE categorias SET titulo_publico = %s, nota = %s "
+        "WHERE id = %s AND tenant_id = %s",
+        (titulo, texto_nota, fila[0]["id"], tenant_id),
+    )
+    return {
+        "ok": True,
+        "categoria": {
+            "nombre": categoria,
+            "titulo_publico": titulo,
+            "nota": texto_nota,
+        },
+        "mensaje": f"Categoría '{categoria}' actualizada",
     }
 
 

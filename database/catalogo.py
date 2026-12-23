@@ -34,7 +34,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -233,6 +233,20 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             return {"ok": False, "status": 422, "mensaje": "La sección destacada no puede pasar de 120 caracteres"}
         asignaciones.append("seccion_destacada = %s")
         valores.append(seccion)
+    if campos.get("mensaje_cierre") is not None:
+        # Cierre del menú (mig 101): texto corto; '' = no se muestra.
+        mensaje_cierre = str(campos["mensaje_cierre"]).strip()
+        if len(mensaje_cierre) > 160:
+            return {"ok": False, "status": 422, "mensaje": "El mensaje de cierre no puede pasar de 160 caracteres"}
+        asignaciones.append("mensaje_cierre = %s")
+        valores.append(mensaje_cierre)
+    if campos.get("portada_logo_url") is not None:
+        # Logo transparente de la portada editorial (mig 102): Cloudinary o ''.
+        err = _validar_url_cloudinary(campos["portada_logo_url"], "portada_logo_url")
+        if err:
+            return {"ok": False, "status": 422, "mensaje": err}
+        asignaciones.append("portada_logo_url = %s")
+        valores.append(campos["portada_logo_url"])
 
     if not asignaciones:
         return {"ok": True, "mensaje": "Nada que actualizar"}
@@ -271,7 +285,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, "
         "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
@@ -437,12 +451,29 @@ def obtener_catalogo_publico(slug: str) -> dict:
     )
     mapa_orden = {fila["nombre"]: fila["orden"] for fila in ordenes}
 
+    # 4-bis. Título público y nota por categoría (migración 101): el template
+    #        Menú los usa para mostrar "Para abrir apetito" o las notas de
+    #        sección sin cambiar los nombres internos del POS/inventario.
+    filas_meta = query(
+        "SELECT nombre, titulo_publico, nota FROM categorias WHERE tenant_id = %s",
+        (tenant_id,)
+    )
+    categorias_meta = {
+        fila["nombre"]: {
+            "titulo": fila.get("titulo_publico") or "",
+            "nota": fila.get("nota") or "",
+        }
+        for fila in filas_meta
+        if (fila.get("titulo_publico") or fila.get("nota"))
+    }
+
     # 5. Contacto y config pública: helpers compartidos con el snapshot del
     #    Modo Local (database/catalogo_publicado.py).
     return {
         "config": _config_publica(cfg),
         "productos": productos,
         "orden_categorias": mapa_orden,
+        "categorias_meta": categorias_meta,
         "contacto": _contacto_publico(cfg),
         # El giro permite a la vista pública usar "Menú" en restaurante y
         # "Catálogo" en el resto (sin exponer el tenant_id).
@@ -518,6 +549,10 @@ def _config_publica(cfg: dict) -> dict:
         "canasta_mensaje": cfg.get("canasta_mensaje") or "",
         # Categoría destacada con panel marmoleado en la plantilla Menú (mig 100)
         "seccion_destacada": cfg.get("seccion_destacada") or "",
+        # Cierre del menú (mig 101): '' = no se muestra
+        "mensaje_cierre": cfg.get("mensaje_cierre") or "",
+        # Logo transparente de la portada editorial (mig 102); '' = logo normal
+        "portada_logo_url": cfg.get("portada_logo_url") or "",
     }
 
 
@@ -539,10 +574,13 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
     # claves de config: se extraen antes del overlay.
     contacto_snap = extra.pop("contacto", None)
     orden_snap = extra.pop("orden_categorias", None)
+    categorias_meta_snap = extra.pop("categorias_meta", None)
     if not isinstance(contacto_snap, dict):
         contacto_snap = {}
     if not isinstance(orden_snap, dict):
         orden_snap = {}
+    if not isinstance(categorias_meta_snap, dict):
+        categorias_meta_snap = {}
 
     productos = []
     for fila in snapshot:
@@ -566,6 +604,7 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         "config": config,
         "productos": productos,
         "orden_categorias": orden_snap,
+        "categorias_meta": categorias_meta_snap,
         "contacto": {**_contacto_publico(cfg), **contacto_snap},
         "giro": cfg.get("giro") or "tienda",
     }

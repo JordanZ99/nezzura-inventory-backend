@@ -93,6 +93,12 @@ class RenombrarCategoria(BaseModel):
     nuevo_nombre: str = Field(..., min_length=1, description="Nuevo nombre para la categoría")
 
 
+class ActualizarCategoriaCatalogo(BaseModel):
+    """Textos públicos de una categoría en la plantilla Menú (migración 101)."""
+    titulo_publico: Optional[str] = Field(None, max_length=80, description="Título visible en el menú; '' = usar el nombre de la categoría")
+    nota: Optional[str] = Field(None, max_length=1200, description="Nota bajo el título de la sección; '' = sin nota")
+
+
 class BorrarImagen(BaseModel):
     url: str = Field(..., description="URL de Cloudinary a borrar")
 

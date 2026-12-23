@@ -63,6 +63,8 @@ _CONFIG_TEXTO = {
     "canasta_mensaje": 300,
     # Categoría destacada de la plantilla Menú (mig 100): vacío = ninguna
     "seccion_destacada": 120,
+    # Mensaje de cierre del menú (mig 101): vacío = no se muestra
+    "mensaje_cierre": 160,
 }
 _CONFIG_BOOL = {
     "mostrar_precios",
@@ -84,6 +86,7 @@ _CONFIG_URL = {
     "fondo_url",
     "hero_url",
     "hero_url_movil",
+    "portada_logo_url",
 }
 _CONFIG_COLOR = {"banner_texto_color", "fondo_color", "hero_color"}
 _CONFIG_ENTERO = {
@@ -115,7 +118,7 @@ CAMPOS_CONFIG = frozenset(
 CONTACTO_CAMPOS = (
     "telefono", "correo", "instagram", "facebook", "tiktok", "sitio_web", "maps",
 )
-CAMPOS_FILA_CONFIG = CAMPOS_CONFIG | {"contacto", "orden_categorias"}
+CAMPOS_FILA_CONFIG = CAMPOS_CONFIG | {"contacto", "orden_categorias", "categorias_meta"}
 
 # ── Campos de la fila de producto ─────────────────────────────────────────────
 CAMPOS_VARIACION = frozenset({"id", "nombre", "precio", "foto", "tamano_cm", "stock"})
@@ -288,6 +291,33 @@ def _limpiar_orden_categorias(valor, rev: _Revision) -> dict | None:
     return limpio
 
 
+def _limpiar_categorias_meta(valor, rev: _Revision) -> dict | None:
+    """Títulos públicos y notas por categoría (migración 101) del snapshot."""
+    if not isinstance(valor, dict):
+        rev.descartar("categorias_meta", "debe ser un objeto")
+        return None
+    if len(valor) > MAX_CATEGORIAS_ORDEN:
+        rev.descartar("categorias_meta", f"demasiadas categorías (máximo {MAX_CATEGORIAS_ORDEN})")
+        return None
+    limpio = {}
+    for nombre, meta in valor.items():
+        nombre_ok = _texto(nombre, 100)
+        if not nombre_ok or not isinstance(meta, dict):
+            rev.descartar("categorias_meta", "cada categoría debe tener nombre y un objeto de textos")
+            return None
+        for clave in meta:
+            if clave not in ("titulo", "nota"):
+                rev.omitir(f"categorias_meta.{nombre_ok}.{clave}")
+        titulo = _texto(meta.get("titulo", ""), 80)
+        nota = _texto(meta.get("nota", ""), 1200)
+        if titulo is None or nota is None:
+            rev.descartar("categorias_meta", "título (máx. 80) o nota (máx. 1200) inválidos")
+            return None
+        if titulo or nota:
+            limpio[nombre_ok] = {"titulo": titulo, "nota": nota}
+    return limpio
+
+
 def _limpiar_config(data: dict, rev: _Revision) -> dict:
     for campo in data:
         if campo not in CAMPOS_FILA_CONFIG:
@@ -385,6 +415,11 @@ def _limpiar_config(data: dict, rev: _Revision) -> dict:
         orden = _limpiar_orden_categorias(data["orden_categorias"], rev)
         if orden is not None:
             limpio["orden_categorias"] = orden
+
+    if "categorias_meta" in data:
+        meta = _limpiar_categorias_meta(data["categorias_meta"], rev)
+        if meta is not None:
+            limpio["categorias_meta"] = meta
 
     return limpio
 
