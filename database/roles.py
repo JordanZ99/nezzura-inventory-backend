@@ -88,7 +88,9 @@ def _plantilla(giro: str) -> list[dict]:
         "nombre": "Dueño",
         "descripcion": "Acceso completo al negocio. No se puede eliminar y debe quedar al menos un empleado activo con este rol.",
         "permisos": _todos_los_permisos(),
-        "interfaz": list(SECCIONES),
+        # Cobros es exclusivo del giro servicios: en tienda/restaurante ni
+        # siquiera se siembra en la interfaz del dueño (migración 097).
+        "interfaz": [s for s in SECCIONES if s != "cobros" or giro == "servicios"],
         "inicio": "/",
         "es_sistema": True,
         "es_propietario": True,
