@@ -13,7 +13,7 @@ from database.conexion import execute, query
 
 # Idiomas cuya interfaz ya existe en el frontend (los diccionarios fijos).
 # El español es la base y no se sirve desde esta tabla.
-IDIOMAS_INTERFAZ = ("en",)
+IDIOMAS_INTERFAZ = ("en", "fr")
 NOMBRES_IDIOMAS = {
     "en": "English",
     "fr": "Français",
