@@ -12,7 +12,7 @@
 
 import uuid
 from psycopg2.errors import UniqueViolation
-from database.conexion import query, execute
+from database.conexion import query, execute, get_conn, release_conn
 from database.helpers import _q, _e, _obtener_categorias_subquery, _sincronizar_categorias, ahora_negocio, _parsear_ts
 from database.variaciones import _adjuntar_variaciones
 from database.recetas import _adjuntar_recetas, _calcular_disponibilidad_compuestos
@@ -48,6 +48,76 @@ def get_productos_meta(tenant_id: str) -> list[dict]:
     return filas
 
 
+def reordenar_productos(categoria: str, ordenes: list[dict], tenant_id: str) -> dict:
+    """
+    Guarda el orden manual de los platillos de una categoría en el catálogo
+    público (`productos.orden_catalogo`, migración 105).
+
+    `ordenes` = [{id, orden}] con el nuevo orden 1..N; una lista vacía limpia
+    el orden manual de la categoría y el catálogo vuelve a alfabético
+    (NULLS LAST en la consulta pública). Solo acepta productos activos que
+    pertenezcan a la categoría del tenant.
+    """
+    categoria = (categoria or "").strip()
+    if not categoria:
+        return {"ok": False, "mensaje": "Indica la categoría a ordenar"}
+    cat = query(
+        "SELECT id FROM categorias WHERE nombre = %s AND tenant_id = %s",
+        (categoria, tenant_id),
+    )
+    if not cat:
+        return {"ok": False, "mensaje": f"Categoría '{categoria}' no encontrada"}
+
+    filas = query(
+        "SELECT p.id FROM productos p "
+        "JOIN producto_categorias pc ON pc.producto_id = p.id "
+        "WHERE pc.categoria_id = %s AND p.tenant_id = %s "
+        "AND p.Estado = 'Activo' AND p.es_generico IS NOT TRUE",
+        (cat[0]["id"], tenant_id),
+    )
+    ids_cat = {int(f["id"]) for f in filas}
+
+    entregados: dict[int, int] = {}
+    for fila in ordenes or []:
+        try:
+            pid = int(fila["id"])
+            orden = int(fila["orden"])
+        except (KeyError, TypeError, ValueError):
+            return {"ok": False, "mensaje": "Cada producto necesita id y orden numéricos"}
+        if orden < 0:
+            return {"ok": False, "mensaje": "El orden no puede ser negativo"}
+        if pid in entregados:
+            return {"ok": False, "mensaje": "Hay un producto repetido en el orden"}
+        if pid not in ids_cat:
+            return {"ok": False, "mensaje": "Algún producto no pertenece a esta categoría"}
+        entregados[pid] = orden
+
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            if ids_cat:
+                # Los productos de la categoría que no vengan en la lista
+                # vuelven a NULL (alfabético) para no quedar intercalados.
+                cur.execute(
+                    "UPDATE productos SET orden_catalogo = NULL "
+                    "WHERE tenant_id = %s AND id = ANY(%s)",
+                    (tenant_id, list(ids_cat)),
+                )
+            for pid, orden in entregados.items():
+                cur.execute(
+                    "UPDATE productos SET orden_catalogo = %s "
+                    "WHERE id = %s AND tenant_id = %s",
+                    (orden, pid, tenant_id),
+                )
+        conn.commit()
+        return {"ok": True, "mensaje": "Orden de platillos actualizado"}
+    except Exception as e:
+        conn.rollback()
+        return {"ok": False, "mensaje": f"Error guardando el orden: {str(e)}"}
+    finally:
+        release_conn(conn)
+
+
 def get_inventario_consolidado(tenant_id: str) -> list[dict]:
     """
     Devuelve una fila por producto con stock total,
@@ -73,6 +143,7 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
     # tienen lotes— también aparezcan con stock 0 y su precio de servicio.
     filas = query(f"""
         SELECT
+            p.id                                                     AS id,
             p.Producto                                               AS producto,
             p.Descripcion                                            AS descripcion,
             p.Imagen                                                 AS imagen,
@@ -87,8 +158,10 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
             p.tipo_producto                                          AS tipo_producto,
             p.costo_servicio                                         AS costo_servicio,
             p.precio_servicio                                        AS precio_servicio,
+            p.orden_catalogo                                         AS orden_catalogo,
             {cat_subquery},
             COALESCE(SUM(l.Stock_Lote), 0)                           AS stock_total,
+            p.orden_catalogo                                    AS orden_catalogo,
             COALESCE(MAX(CASE WHEN l.Stock_Lote > 0 THEN l.Precio_Venta END), MAX(l.Precio_Venta), p.precio_servicio, 0) AS precio_venta,
             -- Precio del lote MÁS ANTIGUO con stock > 0 (el que PEPS va a vender).
             -- Si ningún lote tiene stock, cae al precio máximo (fallback).
@@ -103,7 +176,7 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
         FROM productos p
         LEFT JOIN lotes l ON l.producto_id = p.id AND l.Tenant_ID = p.Tenant_ID AND l.Estado = 'Activo'
         WHERE p.Tenant_ID = %s AND p.Estado = 'Activo' AND p.es_generico IS NOT TRUE
-        GROUP BY p.Producto, p.Descripcion, p.Imagen, p.Estado, p.id, p.codigo_interno, p.codigo_barras, p.ubicacion, p.visible_en_catalogo, p.sufijo_precio, p.fraccionable, p.tamano_cm, p.tipo_producto, p.costo_servicio, p.precio_servicio
+        GROUP BY p.Producto, p.Descripcion, p.Imagen, p.Estado, p.id, p.codigo_interno, p.codigo_barras, p.ubicacion, p.visible_en_catalogo, p.sufijo_precio, p.fraccionable, p.tamano_cm, p.tipo_producto, p.costo_servicio, p.precio_servicio, p.orden_catalogo
         ORDER BY p.Producto ASC
     """, (tenant_id,))
 

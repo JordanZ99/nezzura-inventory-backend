@@ -24,6 +24,7 @@
         "tipo_producto": { "type": "string", "enum": ["stock", "servicio", "compuesto"], "default": "stock" },
         "costo_servicio": { "type": ["number", "null"] },
         "precio_servicio": { "type": ["number", "null"] },
+        "orden_catalogo": { "type": ["integer", "null"], "description": "Orden manual del producto dentro de su categoría en el catálogo público (mig 105); null = alfabético" },
         "visible_en_catalogo": { "type": ["boolean", "null"] },
         "estado": { "type": "string", "enum": ["activo", "inactivo"], "default": "activo" },
         "created_at": { "type": "string", "format": "date-time" }

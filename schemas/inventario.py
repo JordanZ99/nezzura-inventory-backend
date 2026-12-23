@@ -188,6 +188,19 @@ class ReordenarCategorias(BaseModel):
     )
 
 
+class ItemOrdenProducto(BaseModel):
+    id: int
+    orden: int = Field(..., ge=0, description="Posición manual del producto dentro de su categoría")
+
+
+class ReordenarProductos(BaseModel):
+    categoria: str = Field(..., min_length=1, description="Categoría cuyos platillos se ordenan")
+    ordenes: list[ItemOrdenProducto] = Field(
+        default_factory=list,
+        description="Lista [{id, orden}] en el nuevo orden; vacía = limpiar y volver a alfabético",
+    )
+
+
 class ConteoCaptura(BaseModel):
     """Autosave de un renglón del conteo (PATCH /inventario/conteos/{id}/items).
     El valor es ABSOLUTO (total contado, no un incremento): idempotente ante

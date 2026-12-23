@@ -25,6 +25,7 @@ from database.lotes import (
 )
 from database.productos import (
     get_productos_meta, get_inventario_consolidado, crear_producto_completo, actualizar_producto,
+    reordenar_productos,
 )
 from database.categorias import (
     eliminar_categoria_de_productos, listar_categorias, renombrar_categoria,
@@ -60,6 +61,7 @@ from schemas.inventario import (
     ActualizarPerfil,
     ReordenarImagenes,
     ReordenarCategorias,
+    ReordenarProductos,
     GuardarCapturasConteo,
     CerrarConteo,
     AbrirConteo,
@@ -353,6 +355,20 @@ def reordenar_categorias_endpoint(data: ReordenarCategorias, tenant_id: str = De
     """
     return reordenar_categorias(
         tenant_id, [{"id": fila.id, "orden": fila.orden} for fila in data.ordenes]
+    )
+
+
+@router.patch("/productos/reordenar")
+def reordenar_productos_endpoint(data: ReordenarProductos, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
+    """
+    Guarda el orden manual de los platillos de una categoría en el catálogo
+    (migración 105). `ordenes` vacío limpia el orden manual y vuelve al
+    alfabético; el orden solo aplica dentro de esa categoría.
+    """
+    return reordenar_productos(
+        data.categoria,
+        [{"id": fila.id, "orden": fila.orden} for fila in data.ordenes],
+        tenant_id,
     )
 
 

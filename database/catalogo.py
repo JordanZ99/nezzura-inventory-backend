@@ -338,6 +338,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
             p.sufijo_precio               AS sufijo_precio,
             p.tamano_cm                   AS tamano_cm,
             p.tipo_producto               AS tipo_producto,
+            p.orden_catalogo              AS orden_catalogo,
             -- Las variaciones traen su propio `stock` (ver query de variaciones abajo)
             -- Servicios (sin lotes) usan su precio de servicio; productos normales el MAX de lotes
             -- Precio MAX de lotes CON stock; si ninguno tiene, cae al MAX de todos
@@ -352,8 +353,8 @@ def obtener_catalogo_publico(slug: str) -> dict:
         LEFT JOIN lotes l ON l.producto_id = p.id AND l.tenant_id = p.tenant_id AND l.Estado = 'Activo'
         WHERE p.Estado = 'Activo' AND p.tenant_id = %s
         AND p.visible_en_catalogo = true
-        GROUP BY p.Producto, p.Descripcion, p.Imagen, p.sufijo_precio, p.tamano_cm, p.tipo_producto, p.precio_servicio, p.id
-        ORDER BY p.Producto ASC
+        GROUP BY p.Producto, p.Descripcion, p.Imagen, p.sufijo_precio, p.tamano_cm, p.tipo_producto, p.precio_servicio, p.orden_catalogo, p.id
+        ORDER BY p.orden_catalogo ASC NULLS LAST, p.Producto ASC
     """, (tenant_id,))
 
     # 3. Galería completa por producto: foto principal + extras (producto_imagenes).
@@ -603,6 +604,15 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         p.setdefault("precios", [])
         p.setdefault("imagenes", [])
         productos.append(p)
+
+    # Mismo orden que el path vivo: primero los que tienen orden manual y
+    # después los alfabéticos. El frontend agrupa por categoría conservando
+    # esta secuencia.
+    productos.sort(key=lambda p: (
+        p.get("orden_catalogo") is None,
+        p.get("orden_catalogo") if p.get("orden_catalogo") is not None else 0,
+        str(p.get("producto") or "").casefold(),
+    ))
 
     # Config: defaults del path vivo + overrides publicados por el tenant.
     # Solo se copian claves que YA existen en la config pública: aunque llegue

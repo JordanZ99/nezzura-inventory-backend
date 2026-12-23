@@ -126,7 +126,7 @@ CAMPOS_PRECIO = frozenset({"precio", "stock"})
 CAMPOS_PRODUCTO = frozenset({
     "producto", "descripcion", "imagen", "sufijo_precio", "tamano_cm", "tipo_producto",
     "precio_venta", "precio_min", "precio_max", "stock_total", "categoria",
-    "imagenes", "variaciones", "precios",
+    "imagenes", "variaciones", "precios", "orden_catalogo",
 })
 TIPOS_PRODUCTO = ("stock", "servicio", "compuesto")
 
@@ -530,6 +530,16 @@ def _limpiar_producto(data: dict, rev: _Revision) -> dict | None:
                 rev.descartar(campo, "debe ser un número finito mayor o igual a 0")
             else:
                 limpio[campo] = numero
+
+    if "orden_catalogo" in data:
+        if data["orden_catalogo"] is None:
+            limpio["orden_catalogo"] = None
+        else:
+            orden = _entero(data["orden_catalogo"], 0, 1_000_000)
+            if orden is None:
+                rev.descartar("orden_catalogo", "debe ser un entero mayor o igual a 0 o null")
+            else:
+                limpio["orden_catalogo"] = orden
 
     if "tamano_cm" in data:
         tamano = data["tamano_cm"]
