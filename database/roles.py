@@ -88,9 +88,12 @@ def _plantilla(giro: str) -> list[dict]:
         "nombre": "Dueño",
         "descripcion": "Acceso completo al negocio. No se puede eliminar y debe quedar al menos un empleado activo con este rol.",
         "permisos": _todos_los_permisos(),
-        # Cobros es exclusivo del giro servicios: en tienda/restaurante ni
-        # siquiera se siembra en la interfaz del dueño (migración 097).
-        "interfaz": [s for s in SECCIONES if s != "cobros" or giro == "servicios"],
+        # Cobros es exclusivo del giro servicios (migración 097) y Empleados ya
+        # no es sección de menú: vive en Ajustes → Negocio (migración 099).
+        "interfaz": [
+            s for s in SECCIONES
+            if s != "empleados" and (s != "cobros" or giro == "servicios")
+        ],
         "inicio": "/",
         "es_sistema": True,
         "es_propietario": True,
@@ -116,7 +119,7 @@ def _plantilla(giro: str) -> list[dict]:
                     cancelar_ordenes=True, mesas_gestionar=True, inventario=True,
                     estadisticas=True, gastos=True, clientes=True, empleados=True,
                 ),
-                "interfaz": ["pos", "inventario", "estadisticas", "gastos", "empleados"],
+                "interfaz": ["pos", "inventario", "estadisticas", "gastos", "ajustes"],
                 "inicio": "/",
                 "es_sistema": True,
                 "es_propietario": False,
@@ -144,7 +147,7 @@ def _plantilla(giro: str) -> list[dict]:
                     gastos=True, clientes=True, cobros=True, ordenes=True,
                     empleados=True,
                 ),
-                "interfaz": ["pos", "inventario", "estadisticas", "gastos", "cobros", "ordenes", "empleados"],
+                "interfaz": ["pos", "inventario", "estadisticas", "gastos", "cobros", "ordenes", "ajustes"],
                 "inicio": "/",
                 "es_sistema": True,
                 "es_propietario": False,
@@ -171,7 +174,7 @@ def _plantilla(giro: str) -> list[dict]:
                 pos=True, turnos=True, inventario=True, estadisticas=True,
                 gastos=True, clientes=True, empleados=True,
             ),
-            "interfaz": ["pos", "inventario", "estadisticas", "gastos", "empleados"],
+            "interfaz": ["pos", "inventario", "estadisticas", "gastos", "ajustes"],
             "inicio": "/",
             "es_sistema": True,
             "es_propietario": False,
