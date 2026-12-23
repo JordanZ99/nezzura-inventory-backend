@@ -264,7 +264,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
         "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, "
-        "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps "
+        "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
         "WHERE cc.slug = %s AND cc.activo = true",
@@ -436,6 +436,9 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "productos": productos,
         "orden_categorias": mapa_orden,
         "contacto": _contacto_publico(cfg),
+        # El giro permite a la vista pública usar "Menú" en restaurante y
+        # "Catálogo" en el resto (sin exponer el tenant_id).
+        "giro": cfg.get("giro") or "tienda",
     }
 
 
@@ -554,4 +557,5 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         "productos": productos,
         "orden_categorias": orden_snap,
         "contacto": {**_contacto_publico(cfg), **contacto_snap},
+        "giro": cfg.get("giro") or "tienda",
     }
