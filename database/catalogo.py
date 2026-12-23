@@ -34,7 +34,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -225,6 +225,14 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             return {"ok": False, "status": 422, "mensaje": "El mensaje de la canasta no puede pasar de 300 caracteres"}
         asignaciones.append("canasta_mensaje = %s")
         valores.append(mensaje)
+    if campos.get("seccion_destacada") is not None:
+        # Categoría destacada del menú (mig 100): nombre libre corto.
+        # '' = ninguna sección con mármol.
+        seccion = str(campos["seccion_destacada"]).strip()
+        if len(seccion) > 120:
+            return {"ok": False, "status": 422, "mensaje": "La sección destacada no puede pasar de 120 caracteres"}
+        asignaciones.append("seccion_destacada = %s")
+        valores.append(seccion)
 
     if not asignaciones:
         return {"ok": True, "mensaje": "Nada que actualizar"}
@@ -263,7 +271,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, "
         "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
@@ -508,6 +516,8 @@ def _config_publica(cfg: dict) -> dict:
         "canasta_destino": cfg.get("canasta_destino") if cfg.get("canasta_destino") in CANASTA_DESTINOS else "whatsapp",
         # Apertura del pedido (mig 084): '' = el frontend usa su saludo default
         "canasta_mensaje": cfg.get("canasta_mensaje") or "",
+        # Categoría destacada con panel marmoleado en la plantilla Menú (mig 100)
+        "seccion_destacada": cfg.get("seccion_destacada") or "",
     }
 
 

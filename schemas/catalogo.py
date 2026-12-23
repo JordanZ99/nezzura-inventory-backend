@@ -69,3 +69,6 @@ class ActualizarCatalogo(BaseModel):
     # Apertura del mensaje del pedido (migración 084): vacío = saludo por
     # defecto sin emoji con el título del catálogo.
     canasta_mensaje: Optional[str] = None
+    # Sección destacada de la plantilla Menú (migración 100): nombre de una
+    # categoría que se dibuja dentro del panel marmoleado; vacío = ninguna.
+    seccion_destacada: Optional[str] = Field(None, max_length=120)

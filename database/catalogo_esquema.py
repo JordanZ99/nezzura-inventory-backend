@@ -61,6 +61,8 @@ _CONFIG_TEXTO = {
     "subtitulo": 200,
     "anuncio_texto": 300,
     "canasta_mensaje": 300,
+    # Categoría destacada de la plantilla Menú (mig 100): vacío = ninguna
+    "seccion_destacada": 120,
 }
 _CONFIG_BOOL = {
     "mostrar_precios",
