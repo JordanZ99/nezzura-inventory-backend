@@ -30,11 +30,6 @@ CAMPOS_PERFIL = (
     "puntos_activos", "puntos_valor_punto", "puntos_modo",
     "puntos_gasto_monto", "puntos_gasto_pts", "puntos_fijos",
     "moratorios",
-    # Modo empleados (migración 092): la tablet exige empleado/PIN al abrir
-    # el POS; apagarlo oculta el flujo sin borrar empleados ni roles.
-    "modo_empleados",
-    # Sesión de empleado (migración 094): 1–24 h, default 12.
-    "empleado_sesion_horas",
     # Identidad y contacto del negocio (marca/contacto; antes Supabase directo).
     "empresa", "logo", "telefono", "correo", "instagram", "facebook", "tiktok",
     "sitio_web", "maps",
@@ -76,25 +71,21 @@ def _cfg_moratorios(tenant_id: str) -> dict | None:
 def leer_config_perfil(tenant_id: str) -> dict:
     """Lee el perfil y configuración del negocio: modo de precio, zona horaria,
     método de pago, comisiones, días de descanso, cartera de clientes y puntos
-    (038/039), moratorios (079), modo empleados/horas de sesión (092/094),
-    identidad (empresa, logo, plan, giro, módulos) y contacto (043).
+    (038/039), moratorios (079), identidad (empresa, logo, plan, giro, módulos)
+    y contacto (043).
 
     Es el reemplazo de las lecturas directas de `tenants` por PostgREST desde
     que la migración 095 cerró las tablas de negocio a anon/authenticated."""
     fila = query(
         "SELECT modo_precio_sugerido, zona_horaria, metodo_pago_default, gasto_comision_automatico, dias_cerrados, "
         "clientes_activos, cliente_campos, puntos_activos, puntos_valor_punto, puntos_modo, "
-        "puntos_gasto_monto, puntos_gasto_pts, puntos_fijos, moratorios, modo_empleados, "
-        "empleado_sesion_horas, empresa, logo, plan, giro, modulos, "
+        "puntos_gasto_monto, puntos_gasto_pts, puntos_fijos, moratorios, "
+        "empresa, logo, plan, giro, modulos, "
         "telefono, correo, instagram, facebook, tiktok, sitio_web, maps "
         "FROM tenants WHERE id = %s",
         (tenant_id,)
     )
     f = fila[0] if fila else {}
-    try:
-        horas_sesion = max(1, min(24, int(f.get("empleado_sesion_horas") or 12))) if fila else 12
-    except (TypeError, ValueError):
-        horas_sesion = 12
     modulos = f.get("modulos") if fila else None
     return {
         "modo_precio_sugerido": (f.get("modo_precio_sugerido") if fila else None) or "antiguo",
@@ -115,10 +106,6 @@ def leer_config_perfil(tenant_id: str) -> dict:
         "puntos_fijos": (int(f["puntos_fijos"]) if f.get("puntos_fijos") is not None else None) if fila else None,
         # ── Intereses moratorios (079, giro servicios) ──
         "moratorios": normalizar_moratorios(f.get("moratorios")) if fila else None,
-        # ── Modo empleados con PIN (092, cualquier giro/plan) ──
-        "modo_empleados": bool(f.get("modo_empleados")) if fila else False,
-        # ── Sesión de empleado en servidor (094): horas por negocio ──
-        "empleado_sesion_horas": horas_sesion,
         # ── Identidad del negocio (empresa/logo/plan/giro/módulos) ──
         "empresa": (f.get("empresa") or "") if fila else "",
         "logo": (f.get("logo") or "") if fila else "",
@@ -268,26 +255,6 @@ def actualizar_config_perfil(campos: dict, tenant_id: str) -> dict:
         execute("UPDATE tenants SET moratorios = %s::jsonb WHERE id = %s",
                 (json.dumps(cfg), tenant_id))
         respuesta["moratorios"] = cfg
-
-    # ── Modo empleados (migración 092) ──
-    if campos.get("modo_empleados") is not None:
-        execute("UPDATE tenants SET modo_empleados = %s WHERE id = %s",
-                (bool(campos["modo_empleados"]), tenant_id))
-        respuesta["modo_empleados"] = bool(campos["modo_empleados"])
-
-    # ── Horas de sesión de empleado (094): 1–24; aplica a sesiones nuevas ──
-    if campos.get("empleado_sesion_horas") is not None:
-        try:
-            horas = int(campos["empleado_sesion_horas"])
-        except (TypeError, ValueError):
-            return {"ok": False, "status": 422,
-                    "mensaje": "empleado_sesion_horas debe ser un número entero"}
-        if not (1 <= horas <= 24):
-            return {"ok": False, "status": 422,
-                    "mensaje": "empleado_sesion_horas debe estar entre 1 y 24 horas"}
-        execute("UPDATE tenants SET empleado_sesion_horas = %s WHERE id = %s",
-                (horas, tenant_id))
-        respuesta["empleado_sesion_horas"] = horas
 
     # ── Identidad y contacto del negocio (marca/contacto; reemplaza Supabase) ──
     if campos.get("empresa") is not None:

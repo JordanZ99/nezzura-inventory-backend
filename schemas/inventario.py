@@ -154,14 +154,7 @@ class ActualizarPerfil(BaseModel):
     # ── Intereses moratorios (migración 079, giro 'servicios') ──
     # {"activo": bool, "tasa_mensual": %, "dias_gracia": int} | None = sin cambio
     moratorios: Optional[dict] = None
-    # ── Modo empleados con PIN (migración 092, cualquier giro/plan) ──
-    modo_empleados: Optional[bool] = None
-    # ── Sesión de empleado en servidor (migración 094): duración en horas de
-    #    las sesiones NUEVAS (1–24; default 12). Aplica solo a sesiones nuevas.
-    empleado_sesion_horas: Optional[int] = None
-    # ── Identidad y contacto del negocio (migración 043 + marca): antes el
-    #    frontend los leía/escribía directo en Supabase; ahora viajan por aquí
-    #    porque PostgREST queda cerrado para tablas de negocio (migración 095).
+    # ── Identidad y contacto del negocio (marca/contacto; antes Supabase directo).
     empresa: Optional[str] = None
     logo: Optional[str] = None
     telefono: Optional[str] = None

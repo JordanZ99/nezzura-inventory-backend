@@ -2,9 +2,8 @@
 # backend/routers/catalogo_gestion.py
 # Router PRIVADO para gestionar la configuración del catálogo público.
 #
-# Todos los endpoints exigen sesión + permiso `ajustes` (modo empleados) y el
-# JWT del negocio. El SQL y las
-# validaciones viven en database/catalogo.py; este router solo rutea HTTP y
+# Todos los endpoints exigen el JWT del negocio (ver dependencies.py). El SQL y
+# las validaciones viven en database/catalogo.py; este router solo rutea HTTP y
 # mapea los dicts de dominio {ok, status, mensaje} a HTTPException.
 #
 # El usuario configura su catálogo desde /personalizacion:

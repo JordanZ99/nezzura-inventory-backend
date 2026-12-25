@@ -3,10 +3,9 @@
 # Exportación de datos del tenant: respaldo JSON + vista Excel (XLSX).
 #
 # SEGURIDAD:
-#   - Todos los endpoints exigen JWT + permiso `ajustes` (sesión de empleado si
-#     modo_empleados está encendido; /export/respaldo solo propietario). El
-#     tenant_id sale SOLO del JWT validado por Supabase. NUNCA se acepta un
-#     tenant_id proveniente del
+#   - Todos los endpoints exigen JWT de Supabase (/export/respaldo solo
+#     propietario). El tenant_id sale SOLO del JWT validado por Supabase. NUNCA
+#     se acepta un tenant_id proveniente del
 #     cliente (body, query o header), así que aunque alguien manipule la
 #     petición no puede descargar datos de otro tenant.
 #   - Cada consulta filtra por tenant_id (ver database/exportacion.py).

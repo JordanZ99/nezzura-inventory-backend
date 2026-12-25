@@ -2,10 +2,9 @@
 # backend/routers/catalogo_publicado.py
 # Publish del catálogo desde el modo OFFLINE (híbrido básico/plus).
 #
-# Autenticación normal de la API: JWT de Supabase + permiso `ajustes` cuando
-# modo_empleados está encendido (publicar el catálogo es configuración). El tenant
-# sale SIEMPRE de la sesión, nunca del body. El Modo Local legado (licencia
-# de dispositivo) está retirado.
+# Autenticación normal de la API: JWT de Supabase (publicar el catálogo es
+# configuración). El tenant sale SIEMPRE de la sesión, nunca del body. El Modo
+# Local legado (licencia de dispositivo) está retirado.
 #
 # Endpoints:
 #   POST /catalogo-publicado/delta → upsert/borrado de filas del snapshot

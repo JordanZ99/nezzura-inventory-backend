@@ -92,8 +92,7 @@ def gastos_agregados(
 ):
     """Agregados de gastos del período (pestaña Gastos de Estadísticas):
     total pagado/pendiente, conteos, desglose por categoría y serie de gastos
-    en cubos. Acepta empleados con permiso 'gastos' aunque no tengan
-    'estadisticas', porque la gestión de gastos vive en esa pestaña."""
+    en cubos."""
     d, h = _rango_o_todo(tenant_id, desde, hasta, todo)
     desde_ts, hasta_ts = ventana_ts_de_rango(tenant_id, d, h)
     g = _granularidad(tenant_id, None if todo else d, h, granularidad)

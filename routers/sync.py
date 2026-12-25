@@ -2,8 +2,7 @@
 # backend/routers/sync.py
 # Sincronización del Modo Offline (híbrido) para planes básico/plus.
 #
-# Autenticación: sesión Supabase + cualquier sesión de empleado activa cuando
-# modo_empleados está encendido (requiere_sesion_tenant) — el modo híbrido
+# Autenticación: sesión Supabase (requiere_sesion_tenant) — el modo híbrido
 # opera con sesión; NO usa licencias de dispositivo (eso era el plan local).
 #
 #   POST /sync/subir  → delta del dispositivo (append-only + replay PEPS)

@@ -2,9 +2,9 @@
 # backend/routers/mcp_conexion.py
 # Router PRIVADO para gestionar las claves del servidor MCP (conector Muse).
 #
-# Todos los endpoints exigen JWT + rol propietario (modo empleados): es la parte del
-# gestor. El agente IA NUNCA toca este router — solo el endpoint /mcp con su
-# X-API-Key (ver muse/auth.py).
+# Todos los endpoints exigen el JWT del dueño (requiere_propietario_tenant): es
+# la parte del gestor. El agente IA NUNCA toca este router — solo el endpoint
+# /mcp con su X-API-Key (ver muse/auth.py).
 #
 # El "conector" en Muse no se registra vía API (Meta no la expone): el flujo
 # es copiar/pegar un prompt en un chat de Muse, que crea el custom connector
