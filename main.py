@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg2.errors import UndefinedTable
 
+from configuracion import origenes_cors, validar_configuracion_inicial
 from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
 from dependencies import get_tenant_id_supabase, ErrorAutorizacion
@@ -61,18 +62,11 @@ app = FastAPI(
     openapi_url=None if ES_PRODUCCION else "/openapi.json",
 )
 
-# URL por defecto del frontend desplegado en Vercel.
-# En producción (Render) se sobreescribe con la variable de entorno FRONTEND_URL
-# para apuntar a la URL real del deployment de Nezzura Digital.
-URL_PRODUCCION = os.getenv("FRONTEND_URL", "https://nezzura-digital.vercel.app")
-
-origenes_permitidos = [
-    "http://localhost:3000",
-    "http://localhost:3001",
-    "http://127.0.0.1:3000",
-    "http://127.0.0.1:3001",
-    URL_PRODUCCION
-]
+# CORS: solo orígenes explícitos (FRONTEND_URL, Capacitor y, fuera de
+# producción, localhost). Cualquier preview de Vercel debe listarse exacto en
+# CORS_EXTRA_ORIGINS; no se acepta *.vercel.app en general.
+validar_configuracion_inicial()
+origenes_permitidos = origenes_cors()
 
 # Tope de cuerpo por request. Starlette lee el body ANTES de validar nada, así
 # que sin este límite un JSON de cientos de MB se carga en memoria (los topes
@@ -100,12 +94,11 @@ async def limitar_cuerpo(request: Request, call_next):
     return await call_next(request)
 
 
-# CORS: además de los orígenes fijos, aceptamos cualquier subdominio de Vercel
-# para cubrir preview deployments automáticos sin tener que listarlos uno a uno.
+# CORS con credenciales solo sobre orígenes explícitos: nunca se combina
+# allow_credentials=True con el comodín "*".
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origenes_permitidos,
-    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

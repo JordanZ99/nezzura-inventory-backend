@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from configuracion import backend_public_url, frontend_url
 from database import oauth_mcp
 from dependencies import requiere_propietario_tenant
 from schemas.oauth import AutorizarOAuth, DenegarOAuth
@@ -35,16 +36,13 @@ router = APIRouter(tags=["OAuth MCP"])
 
 
 def _base_url(request: Request) -> str:
-    fija = (os.getenv("BACKEND_PUBLIC_URL") or os.getenv("PUBLIC_BACKEND_URL") or "").strip()
-    if fija:
-        return fija.rstrip("/")
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return f"{proto}://{host}".rstrip("/")
+    return backend_public_url(proto, host)
 
 
 def _frontend_url() -> str:
-    return (os.getenv("FRONTEND_URL") or "https://nezzura-digital.vercel.app").rstrip("/")
+    return frontend_url()
 
 
 def _add_query(url: str, params: dict) -> str:

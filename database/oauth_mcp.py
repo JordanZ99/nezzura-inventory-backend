@@ -17,6 +17,10 @@ from datetime import date, timedelta
 
 from psycopg2.extras import RealDictCursor
 
+from configuracion import (
+    redirect_uri_registrada_permitida,
+    redirect_uri_valida,
+)
 from database.conexion import execute, get_conn, query, release_conn
 from database.trafico import LIMITE_MCP_CLAVE_MINUTO, minuto_actual_utc
 from muse.roles import nivel_de_roles, normalizar_roles
@@ -60,16 +64,6 @@ def limpiar_expirados() -> None:
 
 # ── Clientes OAuth (Dynamic Client Registration) ─────────────────────────────
 
-def _redirect_uri_valida(uri: str) -> bool:
-    if not isinstance(uri, str) or not uri.strip():
-        return False
-    u = uri.strip()
-    if u.startswith("https://"):
-        return True
-    # Loopback permitido para desarrollo (RFC 8252)
-    return u.startswith("http://localhost") or u.startswith("http://127.0.0.1")
-
-
 def registrar_cliente(datos: dict) -> dict:
     """Registra un cliente dinámico (RFC 7591). Devuelve client_id y, si el
     método lo requiere, client_secret en claro UNA vez."""
@@ -81,12 +75,16 @@ def registrar_cliente(datos: dict) -> dict:
         return {"error": "invalid_redirect_uri", "error_description": "Falta redirect_uris."}
     limpias = []
     for u in uris:
-        if not _redirect_uri_valida(u):
+        if not redirect_uri_valida(u):
             return {
                 "error": "invalid_redirect_uri",
-                "error_description": "Las redirect_uris deben ser https:// o http://localhost/127.0.0.1.",
+                "error_description": (
+                    "Las redirect_uris deben ser HTTPS válidas (sin usuario, "
+                    "fragmento ni comodines) o HTTP solo para loopback local "
+                    "(localhost, 127.0.0.1 o ::1)."
+                ),
             }
-        limpias.append(str(u).strip())
+        limpias.append(u)
     grant_types = datos.get("grant_types") or ["authorization_code", "refresh_token"]
     response_types = datos.get("response_types") or ["code"]
     auth_method = str(datos.get("token_endpoint_auth_method") or "none").strip().lower()
@@ -159,7 +157,11 @@ def redirect_uri_permitida(cliente: dict, redirect_uri: str) -> bool:
             uris = json.loads(uris)
         except Exception:
             uris = []
-    return str(redirect_uri or "").strip() in [str(u).strip() for u in uris]
+    if not isinstance(uris, list):
+        return False
+    # Comparación exacta, sin recortar el request, y revalidando lo guardado:
+    # así una fila antigua con URI mal formada tampoco se acepta.
+    return redirect_uri_registrada_permitida(uris, redirect_uri)
 
 
 # ── Códigos de autorización ──────────────────────────────────────────────────

@@ -25,10 +25,18 @@ Crea un archivo `.env` en la raiz con estas variables:
 DATABASE_URL=postgresql://usuario:password@host:puerto/base_de_datos
 SUPABASE_URL=https://<tu-proyecto>.supabase.co
 SUPABASE_ANON_KEY=<clave anon de supabase>
-FRONTEND_URL=https://<url del frontend>   # para CORS; por defecto https://nezzura-digital.vercel.app
+FRONTEND_URL=https://productos.nezzura.digital
+BACKEND_PUBLIC_URL=https://<url-publica-del-backend>
+CORS_EXTRA_ORIGINS=
 ```
 
-Nota: el backend tambien acepta `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` como nombres alternativos de las claves de Supabase.
+- `FRONTEND_URL`: origen público del gestor. En producción debe ser `https://productos.nezzura.digital`; en desarrollo puede ser `http://localhost:3000`. Se normaliza sin barra final y se valida como origen exacto (sin ruta, query, fragmento, credenciales ni comodines).
+- `BACKEND_PUBLIC_URL`: URL pública https del backend para metadata OAuth y `WWW-Authenticate` del MCP. En producción es obligatoria (o `PUBLIC_BACKEND_URL` / `RENDER_EXTERNAL_URL`); en desarrollo, si no existe, se deriva del request.
+- `CORS_EXTRA_ORIGINS`: orígenes exactos adicionales separados por coma, por ejemplo un preview concreto de Vercel. No se aceptan `*`, comodines ni rutas; no hay regex abierto para `*.vercel.app`.
+
+CORS permite `FRONTEND_URL`, `https://localhost` (Capacitor Android) y, solo fuera de producción, los orígenes locales de desarrollo (`http://localhost:3000`, `http://127.0.0.1:3000`, etc.). Las credenciales nunca se combinan con `*`.
+
+Nota: el backend tambien acepta `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` como nombres alternativos de las claves de Supabase. Consulta `.env.example` para una plantilla sin secretos.
 
 El Modo Local legado (licencias de dispositivo / `LICENSE_SECRET`) fue retirado:
 la publicacion del catalogo y la sincronizacion offline usan el JWT de Supabase.
@@ -77,8 +85,12 @@ OAuth 2.1 (migracion 090): ademas de `X-API-Key`, el MCP acepta
 `Authorization: Bearer <access_token>` para clientes como ChatGPT/Claude
 (`/.well-known/oauth-authorization-server`, `/oauth/authorize`, `/oauth/token`,
 `/oauth/register`, `/oauth/revoke`). El consentimiento vive en el frontend
-(`/oauth/consent`). En produccion conviene definir `BACKEND_PUBLIC_URL` (URL
-publica https del backend) y `FRONTEND_URL`; si faltan se derivan del request.
+(`/oauth/consent`). En produccion hay que definir `BACKEND_PUBLIC_URL` (URL
+publica https del backend) y `FRONTEND_URL` (`https://productos.nezzura.digital`).
+En produccion `BACKEND_PUBLIC_URL` (o `RENDER_EXTERNAL_URL`) es obligatoria: la
+metadata no se deriva del `Host` del request. `redirect_uri` se compara
+exactamente contra las URIs registradas y solo se admiten HTTPS validas o HTTP
+sobre loopback real (`localhost`, `127.0.0.1`, `::1`).
 
 ## Pruebas
 

@@ -11,12 +11,12 @@
 # queries de database/mcp_catalogo.py lo inyectan en el WHERE.
 # ==============================================================================
 
-import os
 from contextvars import ContextVar
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from configuracion import backend_public_url
 from database.mcp_claves import validar_clave
 from database.oauth_mcp import validar_token_oauth
 from database.trafico import LimiteTraficoExcedido, registrar_trafico
@@ -130,11 +130,9 @@ class AutenticacionAPIKey:
             if error == 401:
                 # Descubrimiento OAuth para clientes MCP (ChatGPT/Claude): ante
                 # un 401 deben encontrar la metadata del recurso protegido.
-                base = (os.getenv("BACKEND_PUBLIC_URL") or os.getenv("PUBLIC_BACKEND_URL") or "").strip().rstrip("/")
-                if not base:
-                    proto = headers.get("x-forwarded-proto") or scope.get("scheme") or "https"
-                    host = headers.get("x-forwarded-host") or headers.get("host") or ""
-                    base = f"{proto}://{host}"
+                proto = headers.get("x-forwarded-proto") or scope.get("scheme") or "https"
+                host = headers.get("x-forwarded-host") or headers.get("host") or ""
+                base = backend_public_url(proto, host)
                 metadata = f"{base}/.well-known/oauth-protected-resource"
                 extra_headers["WWW-Authenticate"] = f'Bearer resource_metadata="{metadata}"'
             elif error == 429:
