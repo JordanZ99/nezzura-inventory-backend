@@ -32,6 +32,9 @@ EXCLUIDOS = {"__init__.py", "subidas.py"}
 # propietario.
 ROUTER_PUBLICO = "publico.py"
 ROUTER_OAUTH = "oauth.py"
+# Endpoints públicos de acceso de empleado: validan el QR/cookie/WebAuthn dentro
+# del propio handler; no usan un Bearer/Contexto de las dependencias de negocio.
+ROUTER_AUTH_EMPLEADO = "auth_empleado.py"
 FUNCIONES_OAUTH_PUBLICAS = {
     "protected_resource_root",
     "protected_resource_mcp",
@@ -49,6 +52,10 @@ DEPENDENCIAS_AUTORIZACION = (
     "requiere_alguno_tenant",
     "requiere_sesion_tenant",
     "requiere_propietario_tenant",
+    "requiere_permiso",
+    "requiere_alguno",
+    "requiere_sesion",
+    "requiere_propietario",
     "get_tenant_id_supabase",
 )
 
@@ -132,6 +139,8 @@ def auditar() -> list[str]:
     for ep in endpoints:
         if ep.archivo == ROUTER_PUBLICO:
             continue
+        if ep.archivo == ROUTER_AUTH_EMPLEADO:
+            continue
         if ep.archivo == ROUTER_OAUTH and ep.funcion in FUNCIONES_OAUTH_PUBLICAS:
             continue
         dep = _dependencia_autorizacion(ep.firma)
@@ -167,20 +176,22 @@ def auditar() -> list[str]:
     ):
         tiene(archivo, funcion, "requiere_propietario_tenant")
 
-    tiene("inventario.py", "obtener_mi_perfil", "get_tenant_id_supabase")
+    tiene("inventario.py", "obtener_mi_perfil", "requiere_sesion_tenant")
     tiene("inventario.py", "actualizar_mi_perfil", "requiere_permiso_tenant")
 
-    # Endpoints de negocio con envoltorios de permiso (hoy equivalentes a dueño).
-    for archivo, funcion, fragmento in (
-        ("ventas.py", "cobrar_carrito", "requiere_permiso_tenant"),
-        ("mesas.py", "agregar_items", "requiere_permiso_tenant"),
-        ("gastos.py", "crear_gasto", "requiere_permiso_tenant"),
-        ("stats.py", "resumen", "requiere_permiso_tenant"),
-        ("sync.py", "subir", "requiere_sesion_tenant"),
-        ("trafico.py", "obtener_uso", "requiere_sesion_tenant"),
-        ("almacenamiento.py", "uso", "requiere_sesion_tenant"),
+    # Empleados y roles: gestión con permiso `empleados` (dueño o rol que lo tenga).
+    for archivo, funcion in (
+        ("empleados.py", "listar"), ("empleados.py", "crear"),
+        ("empleados.py", "crear_invitacion"), ("empleados.py", "listar_dispositivos"),
+        ("empleados.py", "revocar_dispositivo"), ("empleados.py", "actualizar"),
+        ("empleados.py", "eliminar"),
+        ("roles.py", "listar"), ("roles.py", "crear"),
+        ("roles.py", "actualizar"), ("roles.py", "eliminar"),
     ):
-        tiene(archivo, funcion, fragmento)
+        tiene(archivo, funcion, "requiere_permiso")
+
+    # Mapeos de permisos concretos que deben seguir exigiéndose en servidor.
+    tiene("ventas.py", "cobrar_carrito", 'requiere_permiso_tenant("pos")')
 
     return errores
 

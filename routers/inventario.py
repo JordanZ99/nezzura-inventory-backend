@@ -5,7 +5,7 @@
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends
 from typing import Optional
-from dependencies import get_tenant_id_supabase, requiere_alguno_tenant, requiere_permiso_tenant
+from dependencies import get_tenant_id_supabase, requiere_alguno_tenant, requiere_permiso_tenant, requiere_sesion_tenant
 from routers.subidas import leer_foto_limitada
 
 from database.imagenes import (
@@ -77,12 +77,11 @@ router = APIRouter(prefix="/inventario", tags=["Inventario"])
 
 
 @router.get("/me")
-def obtener_mi_perfil(tenant_id: str = Depends(get_tenant_id_supabase)):
+def obtener_mi_perfil(tenant_id: str = Depends(requiere_sesion_tenant())):
     """
-    Este endpoint está protegido.
-    Lee el JWT del Header, lo decodifica y devuelve el ID del usuario
-    junto con su configuración de perfil (modo de precio sugerido del POS
-    y zona horaria del negocio).
+    Endpoint protegido por sesión activa (JWT del dueño o cookie de empleado).
+    Devuelve el tenant_id y la configuración de perfil del negocio necesaria
+    para que el gestor (incluido el POS de empleados) arranque.
     """
     return {"tenant_id": tenant_id, **leer_config_perfil(tenant_id)}
 

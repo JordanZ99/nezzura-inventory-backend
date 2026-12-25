@@ -28,7 +28,12 @@ SUPABASE_ANON_KEY=<clave anon de supabase>
 FRONTEND_URL=https://productos.nezzura.digital
 BACKEND_PUBLIC_URL=https://<url-publica-del-backend>
 CORS_EXTRA_ORIGINS=
+# Opcionales de passkeys/sesión de empleados (ver .env.example)
+# WEBAUTHN_RP_ID=productos.nezzura.digital
+# EMPLEADO_SESION_DIAS=30
 ```
+
+Acceso de empleados (migración 107): cada empleado tiene su propia identidad (no usa la cuenta Supabase del dueño). Vincula su teléfono con un QR de un solo uso generado por el dueño/gerente y registra una passkey WebAuthn; el login diario verifica la passkey en el backend (`py-webauthn`) y emite una cookie `HttpOnly; Secure; SameSite=Lax` de 30 días deslizantes (`EMPLEADO_SESION_DIAS`) llamada `nezzura_empleado_sesion`. La sesión se guarda hasheada en `sesiones_empleado`; revocar el dispositivo o desactivar al empleado la invalida al instante. El RP ID de WebAuthn se deriva de `FRONTEND_URL` (`productos.nezzura.digital`) salvo que definas `WEBAUTHN_RP_ID=nezzura.digital` (dominio padre).
 
 - `FRONTEND_URL`: origen público del gestor. En producción debe ser `https://productos.nezzura.digital`; en desarrollo puede ser `http://localhost:3000`. Se normaliza sin barra final y se valida como origen exacto (sin ruta, query, fragmento, credenciales ni comodines).
 - `BACKEND_PUBLIC_URL`: URL pública https del backend para metadata OAuth y `WWW-Authenticate` del MCP. En producción es obligatoria (o `PUBLIC_BACKEND_URL` / `RENDER_EXTERNAL_URL`); en desarrollo, si no existe, se deriva del request.

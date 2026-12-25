@@ -15,13 +15,18 @@ if RAIZ not in sys.path:
     sys.path.insert(0, RAIZ)
 
 from configuracion import (  # noqa: E402
+    DIAS_SESION_EMPLEADO_DEFECTO,
     FRONTEND_URL_DEFECTO,
     backend_public_url,
+    cookie_secure,
+    empleado_sesion_dias,
     frontend_url,
     origenes_cors,
     redirect_uri_registrada_permitida,
     redirect_uri_valida,
     validar_configuracion_inicial,
+    webauthn_origin,
+    webauthn_rp_id,
 )
 
 
@@ -233,6 +238,48 @@ class TestRedirectUri(unittest.TestCase):
             with self.subTest(uri=uri):
                 self.assertFalse(redirect_uri_registrada_permitida(viejas, uri))
                 self.assertFalse(redirect_uri_valida(uri))
+
+
+class TestWebAuthnYEmpleados(unittest.TestCase):
+    def test_defaults_produccion(self):
+        env = {"ENV": "production"}
+        self.assertEqual(webauthn_origin(env), "https://productos.nezzura.digital")
+        self.assertEqual(webauthn_rp_id(env), "productos.nezzura.digital")
+        self.assertEqual(empleado_sesion_dias(env), DIAS_SESION_EMPLEADO_DEFECTO)
+        self.assertTrue(cookie_secure(env))
+
+    def test_permite_dominio_padre_como_rp_id(self):
+        env = {
+            "FRONTEND_URL": "https://productos.nezzura.digital",
+            "WEBAUTHN_RP_ID": "nezzura.digital",
+        }
+        self.assertEqual(webauthn_rp_id(env), "nezzura.digital")
+
+    def test_rechaza_rp_id_ajeno_o_invalido(self):
+        for rp in ("evil.com", "productos.nezzura.digital.evil.com", "*.nezzura.digital", "https://productos.nezzura.digital"):
+            with self.subTest(rp=rp):
+                with self.assertRaises(RuntimeError):
+                    webauthn_rp_id({
+                        "FRONTEND_URL": "https://productos.nezzura.digital",
+                        "WEBAUTHN_RP_ID": rp,
+                    })
+
+    def test_rp_id_vacio_usa_default(self):
+        self.assertEqual(
+            webauthn_rp_id({"FRONTEND_URL": "https://productos.nezzura.digital", "WEBAUTHN_RP_ID": ""}),
+            "productos.nezzura.digital",
+        )
+
+    def test_sesion_dias_validada(self):
+        self.assertEqual(empleado_sesion_dias({"EMPLEADO_SESION_DIAS": "15"}), 15)
+        for valor in ("0", "91", "abc", "-1"):
+            with self.subTest(valor=valor):
+                with self.assertRaises(RuntimeError):
+                    empleado_sesion_dias({"EMPLEADO_SESION_DIAS": valor})
+
+    def test_cookie_secure_false_en_desarrollo_salvo_override(self):
+        self.assertFalse(cookie_secure({}))
+        self.assertTrue(cookie_secure({"COOKIE_SECURE": "1"}))
 
 
 if __name__ == "__main__":

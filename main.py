@@ -18,7 +18,7 @@ from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
 from dependencies import get_tenant_id_supabase, ErrorAutorizacion
 from database.trafico import LimiteTraficoExcedido
-from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth, trafico
+from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth, trafico, empleados, roles, auth_empleado
 from muse.server import app_mcp, servidor
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -124,6 +124,8 @@ async def limite_trafico_handler(request: Request, exc: LimiteTraficoExcedido):
 @app.exception_handler(ErrorAutorizacion)
 async def error_autorizacion_handler(request: Request, exc: ErrorAutorizacion):
     contenido = {"detail": exc.detail, "codigo": exc.codigo}
+    if getattr(exc, "permiso", None):
+        contenido["permiso"] = exc.permiso
     return JSONResponse(status_code=exc.status_code, content=contenido)
 
 # SQLSTATE 42P01 (tabla inexistente) → 503 con marcador explícito.
@@ -153,6 +155,9 @@ app.include_router(terminales.router)
 app.include_router(turnos.router)
 app.include_router(stats.router)
 app.include_router(mesas.router)
+app.include_router(empleados.router)
+app.include_router(roles.router)
+app.include_router(auth_empleado.router)
 app.include_router(trafico.router)
 app.include_router(clientes.router)
 app.include_router(cobros.router)

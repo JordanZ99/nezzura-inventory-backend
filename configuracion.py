@@ -17,6 +17,9 @@ from urllib.parse import urlsplit
 
 FRONTEND_URL_DEFECTO = "https://productos.nezzura.digital"
 ORIGEN_CAPACITOR_ANDROID = "https://localhost"
+DIAS_SESION_EMPLEADO_DEFECTO = 30
+EMPLEADO_SESION_DIAS_MAX = 90
+COOKIE_SESION_EMPLEADO = "nezzura_empleado_sesion"
 
 # Orígenes locales que usa el desarrollo web. Nunca se exponen en producción:
 # en Render/ENV=production solo entran FRONTEND_URL, Capacitor y extras exactos.
@@ -201,6 +204,64 @@ def validar_configuracion_inicial(env: Mapping[str, str] | None = None) -> None:
     origenes_cors(e)
     if es_produccion(e):
         backend_public_url(env=e)
+    # Valida también RP ID/origen de WebAuthn para no arrancar con passkeys rotas.
+    webauthn_rp_id(e)
+
+
+# ── WebAuthn / sesión de empleados ───────────────────────────────────────────
+
+def webauthn_origin(env: Mapping[str, str] | None = None) -> str:
+    """Origen exacto donde corre la app web que invoca WebAuthn (el gestor)."""
+    return frontend_url(env)
+
+
+def webauthn_rp_id(env: Mapping[str, str] | None = None) -> str:
+    """Relying Party ID de WebAuthn.
+
+    Por defecto es el host del frontend (productos.nezzura.digital), la opción
+    más restrictiva. WEBAUTHN_RP_ID permite usar el dominio padre
+    (nezzura.digital) si en el futuro el gestor se mueve de subdominio; debe
+    ser igual o dominio padre del host del frontend.
+    """
+    e = _entorno(env)
+    host = (urlsplit(frontend_url(e)).hostname or "").lower()
+    rp = (e.get("WEBAUTHN_RP_ID") or host).strip().lower().rstrip(".")
+    if not rp or not _hostname_valido(rp):
+        raise RuntimeError("WEBAUTHN_RP_ID: hostname inválido.")
+    if host != rp and not host.endswith("." + rp):
+        raise RuntimeError(
+            "WEBAUTHN_RP_ID debe ser el host del frontend o un dominio padre "
+            f"({host} no pertenece a {rp})."
+        )
+    return rp
+
+
+def webauthn_rp_name(env: Mapping[str, str] | None = None) -> str:
+    e = _entorno(env)
+    return (e.get("WEBAUTHN_RP_NAME") or "Nezzura Digital").strip()[:64] or "Nezzura Digital"
+
+
+def empleado_sesion_dias(env: Mapping[str, str] | None = None) -> int:
+    """Duración deslizante de la sesión de empleado (1–90 días, default 30)."""
+    e = _entorno(env)
+    crudo = (e.get("EMPLEADO_SESION_DIAS") or "").strip()
+    if not crudo:
+        return DIAS_SESION_EMPLEADO_DEFECTO
+    try:
+        dias = int(crudo)
+    except ValueError as exc:
+        raise RuntimeError("EMPLEADO_SESION_DIAS debe ser un número entero.") from exc
+    if not (1 <= dias <= EMPLEADO_SESION_DIAS_MAX):
+        raise RuntimeError(
+            f"EMPLEADO_SESION_DIAS debe estar entre 1 y {EMPLEADO_SESION_DIAS_MAX} días."
+        )
+    return dias
+
+
+def cookie_secure(env: Mapping[str, str] | None = None) -> bool:
+    """Secure por defecto en producción; en local se permite http para probar."""
+    e = _entorno(env)
+    return es_produccion(e) or (e.get("COOKIE_SECURE") or "").strip() == "1"
 
 
 # ── Validación de redirect_uri OAuth ─────────────────────────────────────────

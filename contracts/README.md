@@ -17,6 +17,8 @@ Cada archivo `.contract.json` documenta exactamente qué campos existen, su tipo
 | [ordenes.contract.json](./ordenes.contract.json) | Órdenes/tickets de venta y su ciclo de vida |
 | [planes_clientes.contract.json](./planes_clientes.contract.json) | Planes de suscripción y clientes del giro 'servicios' |
 | [mesas.contract.json](./mesas.contract.json) | Mesas, comandas de cocina y snapshot del mesero (preset restaurante, migración 091) |
+| [empleados.contract.json](./empleados.contract.json) | Empleados con passkeys/WebAuthn, vinculación por QR, roles, dispositivos y sesión cookie de 30 días (migración 107) |
+| [roles.contract.json](./roles.contract.json) | Catálogo de roles configurables por tenant: permisos, interfaz y pantalla de inicio |
 | [trafico.contract.json](./trafico.contract.json) | Límites de tráfico uniformes por bucket: API, MCP y catálogo público (migración 093) |
 
 ---
@@ -69,7 +71,7 @@ Goyangi Gestor de inventarios/     ← workspace local (NO es repo)
 │   │   └── __init__.py
 │   ├── routers/                   ← Solo ruteo HTTP e inyección de dependencias
 │   ├── database/                  ← Solo lógica de persistencia SQL (psycopg2)
-│   ├── dependencies.py            ← JWT de Supabase → tenant_id
+│   ├── dependencies.py            ← JWT Supabase (dueño) o cookie de empleado → tenant_id/permisos
 │   └── main.py
 │
 └── frontend/                      ← repo: nezzura-inventory-frontend

@@ -8,3 +8,4 @@ PyJWT[crypto]
 openpyxl
 Pillow
 mcp>=1.9
+webauthn>=2.5,<3

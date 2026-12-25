@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Contrato de empleados con passkeys y dispositivos vinculados (migración 107). Sin PIN ni contraseña: el acceso se prueba con WebAuthn/QR y la sesión es una cookie HttpOnly opaca de 30 días deslizantes. La gestión exige permiso `empleados` (dueño/admin siempre).",
+  "reglas_global": {
+    "tenant_id": "Nunca se envía: sale del JWT del dueño o de la sesión de empleado (cookie).",
+    "identidad": "Empleado = registro en `empleados` con rol del catálogo `roles_tenant`. No tiene contraseña ni PIN.",
+    "vinculacion": "El dueño/gerente genera una invitación de un solo uso (10 min) desde POST /empleados/{id}/invitaciones; devuelve `token` en claro una sola vez y la BD solo guarda su SHA-256. El empleado abre /vincular#t=<token>, crea una passkey (WebAuthn) y el backend la verifica con py_webauthn.",
+    "sesion": "Token opaco de 32 bytes en cookie HttpOnly `nezzura_empleado_sesion` (SameSite=Lax; Secure en producción). En BD solo SHA-256. Duración 30 días deslizantes (EMPLEADO_SESION_DIAS, 1–90).",
+    "revocacion": "Revocar una credencial invalida sus sesiones; desactivar/eliminar al empleado invalida todas sus sesiones; cambiar el rol aplica en el siguiente request.",
+    "anti_escalamiento": "Un rol no propietario con permiso `empleados` no gestiona cuentas dueño ni empleados con más permisos; no puede cambiar su propio rol ni desactivarse/eliminarse. Debe quedar al menos un empleado activo con rol propietario cuando existe uno.",
+    "cors_cookie": "Frontend y API comparten sitio (productos.nezzura.digital / api.nezzura.digital); las peticiones usan credentials: include y CORS exacto con credenciales."
+  },
+  "endpoints": {
+    "GET /empleados/": "Lista empleados con resumen de rol (requiere permiso empleados).",
+    "POST /empleados/": "Crea empleado {nombre, rol_id?, rol?}.",
+    "PATCH /empleados/{id}": "Actualiza nombre, rol_id/rol y/o activo.",
+    "DELETE /empleados/{id}": "Elimina empleado (cascada de credenciales, invitaciones y sesiones).",
+    "POST /empleados/{id}/invitaciones": "Crea QR de vinculación de un solo uso. Respuesta {ok, invitacion_id, token, expira_en, minutos}.",
+    "GET /empleados/{id}/dispositivos": "Lista credenciales/passkeys activas {ok, dispositivos:[{id,nombre,device_type,backed_up,creado_en,ultimo_uso_en}]}.",
+    "DELETE /empleados/{id}/dispositivos/{credencial_id}": "Revoca la credencial y las sesiones de ese dispositivo.",
+    "POST /auth/empleado/vincular/opciones": "Público. Body {token}. Valida invitación y devuelve {desafio_id, expira_en, empleado:{id,nombre,empresa}, opciones WebAuthn}.",
+    "POST /auth/empleado/vincular/verificar": "Público. Body {token, desafio_id, credential}. Verifica la passkey, marca el QR usado y responde con Set-Cookie de sesión y snapshot del empleado.",
+    "POST /auth/empleado/passkey/opciones": "Público. Devuelve {desafio_id, expira_en, opciones WebAuthn} para login descubrible.",
+    "POST /auth/empleado/passkey/verificar": "Público. Body {desafio_id, credential}. Verifica la aserción, emite Set-Cookie de sesión y snapshot.",
+    "GET /auth/empleado/yo": "Devuelve la sesión de empleado actual a partir de la cookie (o 401).",
+    "POST /auth/empleado/salir": "Revoca la sesión actual y borra la cookie."
+  },
+  "entities": {
+    "Empleado": {
+      "tabla_sql": "empleados",
+      "campos_lectura": {
+        "id": { "type": "string", "format": "uuid" },
+        "nombre": { "type": "string", "maxLength": 60 },
+        "rol_id": { "type": "string", "format": "uuid" },
+        "rol_clave": { "type": "string" },
+        "rol_nombre": { "type": "string" },
+        "es_propietario": { "type": "boolean" },
+        "activo": { "type": "boolean" },
+        "creado_en": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SesionEmpleadoSnapshot": {
+      "description": "Snapshot que devuelve /auth/empleado/yo, vincular/verificar y passkey/verificar.",
+      "campos": {
+        "id": "uuid", "nombre": "string", "rol_id": "uuid|null",
+        "rol_clave": "string|null", "rol_nombre": "string|null",
+        "es_propietario": "boolean", "activo": "boolean (siempre true en sesión válida)",
+        "permisos": "PermisosRol (todas true si es_propietario)",
+        "interfaz": "SeccionInterfaz[] ordenada por el rol",
+        "inicio": "ruta inicial del rol (ej. /)",
+        "creado_en": "timestamp|null", "expira_en": "timestamp|null"
+      }
+    },
+    "DispositivoEmpleado": {
+      "tabla_sql": "empleado_credenciales",
+      "campos_lectura": {
+        "id": "uuid", "nombre": "string (etiqueta legible del navegador/dispositivo)",
+        "device_type": "string|null (singleDevice|multiDevice)",
+        "backed_up": "boolean",
+        "creado_en": "timestamp", "ultimo_uso_en": "timestamp|null"
+      },
+      "nota": "credential_id, public_key y sign_count nunca salen del backend."
+    },
+    "InvitacionEmpleado": {
+      "tabla_sql": "empleado_invitaciones",
+      "campos": {
+        "invitacion_id": "uuid", "token": "string en claro solo en la respuesta",
+        "expira_en": "timestamp", "minutos": "number"
+      }
+    },
+    "SesionEmpleadoDB": {
+      "tabla_sql": "sesiones_empleado",
+      "campos": { "token_hash": "sha256 del token", "expira_en": "timestamp (deslizante)", "revocado_en": "timestamp|null", "credencial_id": "uuid|null" }
+    }
+  }
+}
