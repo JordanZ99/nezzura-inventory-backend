@@ -14,7 +14,7 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 from typing import Any
 
@@ -22,8 +22,27 @@ import configuracion
 from dependencies import ErrorAutorizacion
 from database import auth_empleado as auth_emp
 from database.auth_empleado import ErrorPasskey
+from database.auth_rate_limit import registrar_acceso_publico
 
 router = APIRouter(prefix="/auth/empleado", tags=["Auth empleado"])
+
+
+def _ip_cliente(request: Request) -> str:
+    """IP real detrás del proxy (Render) o del cliente directo en desarrollo."""
+    reenviada = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if reenviada:
+        return reenviada
+    return request.client.host if request.client else ""
+
+
+def limitar_auth_publica(request: Request) -> None:
+    """Dependencia compartida por los endpoints de /auth/empleado.
+
+    Limita a 60 intentos/minuto por IP (AUTH_PUBLICO_POR_MINUTO). Al exceder,
+    registrar_acceso_publico lanza LimiteTraficoExcedido y main.py responde
+    429 con Retry-After y cuerpo LIMITE_TRAFICO.
+    """
+    registrar_acceso_publico(_ip_cliente(request))
 
 
 class VinculacionOpciones(BaseModel):
@@ -75,7 +94,7 @@ def _borrar_cookie_sesion(response: Response) -> None:
     )
 
 
-@router.post("/vincular/opciones")
+@router.post("/vincular/opciones", dependencies=[Depends(limitar_auth_publica)])
 def vinculacion_opciones(data: VinculacionOpciones, request: Request):
     """Valida el token del QR y devuelve las opciones WebAuthn de registro."""
     try:
@@ -85,7 +104,7 @@ def vinculacion_opciones(data: VinculacionOpciones, request: Request):
         raise HTTPException(status_code=exc.status, detail=exc.mensaje)
 
 
-@router.post("/vincular/verificar")
+@router.post("/vincular/verificar", dependencies=[Depends(limitar_auth_publica)])
 def vinculacion_verificar(data: VinculacionVerificar, request: Request, response: Response):
     """Verifica la passkey recién creada, marca el QR como usado y abre sesión."""
     try:
@@ -100,7 +119,7 @@ def vinculacion_verificar(data: VinculacionVerificar, request: Request, response
     return resultado
 
 
-@router.post("/passkey/opciones")
+@router.post("/passkey/opciones", dependencies=[Depends(limitar_auth_publica)])
 def passkey_opciones():
     """Opciones WebAuthn para login descubrible (sin pedir usuario ni negocio)."""
     try:
@@ -110,7 +129,7 @@ def passkey_opciones():
         raise HTTPException(status_code=exc.status, detail=exc.mensaje)
 
 
-@router.post("/passkey/verificar")
+@router.post("/passkey/verificar", dependencies=[Depends(limitar_auth_publica)])
 def passkey_verificar(data: LoginVerificar, request: Request, response: Response):
     """Verifica la aserción de la passkey y emite cookie de sesión."""
     try:
@@ -125,7 +144,7 @@ def passkey_verificar(data: LoginVerificar, request: Request, response: Response
     return resultado
 
 
-@router.get("/yo")
+@router.get("/yo", dependencies=[Depends(limitar_auth_publica)])
 def yo(request: Request, response: Response):
     """Devuelve la sesión de empleado actual (cookie HttpOnly) o 401.
 
@@ -159,7 +178,7 @@ def yo(request: Request, response: Response):
     }
 
 
-@router.post("/salir")
+@router.post("/salir", dependencies=[Depends(limitar_auth_publica)])
 def salir(request: Request, response: Response):
     """Revoca la sesión de empleado del cookie y la borra del navegador."""
     token = (request.cookies.get(configuracion.COOKIE_SESION_EMPLEADO) or "").strip()

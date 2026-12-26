@@ -181,6 +181,11 @@ def _resolver_contexto(
             401, "SESION_EMPLEADO_EXPIRADA",
             "Tu sesión expiró o ya no es válida. Ingresa de nuevo con tu passkey.",
         )
+    # Igual que el JWT del dueño: cada request autenticada consume el bucket
+    # 'api' del tenant (límite uniforme de tráfico de la migración 093).
+    from database.trafico import registrar_trafico
+    registrar_trafico(datos["tenant_id"], "api")
+
     return ContextoAutorizacion(
         tenant_id=datos["tenant_id"],
         empleado_id=datos["empleado_id"],
