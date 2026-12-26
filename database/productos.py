@@ -13,7 +13,15 @@
 import uuid
 from psycopg2.errors import UniqueViolation
 from database.conexion import query, execute, get_conn, release_conn
-from database.helpers import _q, _e, _obtener_categorias_subquery, _sincronizar_categorias, ahora_negocio, _parsear_ts
+from database.helpers import (
+    _q,
+    _e,
+    _obtener_categorias_subquery,
+    _obtener_categorias_raiz_subquery,
+    _sincronizar_categorias,
+    ahora_negocio,
+    _parsear_ts,
+)
 from database.variaciones import _adjuntar_variaciones
 from database.recetas import _adjuntar_recetas, _calcular_disponibilidad_compuestos
 from database.movimientos import registrar_movimiento_inventario
@@ -139,6 +147,7 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
         pass
 
     cat_subquery = _obtener_categorias_subquery("p")
+    cat_raiz_subquery = _obtener_categorias_raiz_subquery("p")
     # Parte de `productos` (LEFT JOIN lotes) para que los SERVICIOS —que no
     # tienen lotes— también aparezcan con stock 0 y su precio de servicio.
     filas = query(f"""
@@ -160,6 +169,7 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
             p.precio_servicio                                        AS precio_servicio,
             p.orden_catalogo                                         AS orden_catalogo,
             {cat_subquery},
+            {cat_raiz_subquery},
             COALESCE(SUM(l.Stock_Lote), 0)                           AS stock_total,
             p.orden_catalogo                                    AS orden_catalogo,
             COALESCE(MAX(CASE WHEN l.Stock_Lote > 0 THEN l.Precio_Venta END), MAX(l.Precio_Venta), p.precio_servicio, 0) AS precio_venta,

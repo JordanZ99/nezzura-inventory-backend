@@ -198,8 +198,10 @@ def get_datos_tenant(tenant_id: str) -> dict:
     # ── Categorías de producto ──
     if "categorias" in tablas:
         data["categorias"] = query(
-            "SELECT id, nombre, slug, visible_en_catalogo "
-            "FROM categorias WHERE tenant_id = %s ORDER BY nombre ASC",
+            "SELECT c.id, c.nombre, c.slug, c.visible_en_catalogo, c.parent_id, "
+            "       p.nombre AS padre "
+            "FROM categorias c LEFT JOIN categorias p ON p.id = c.parent_id "
+            "WHERE c.tenant_id = %s ORDER BY c.nombre ASC",
             (tenant_id,)
         )
 
@@ -375,6 +377,7 @@ def _filas_para_xlsx(data: dict) -> dict[str, list[dict]]:
             "Nombre": c.get("nombre"),
             "Slug": c.get("slug") or "",
             "Visible en catalogo": "Si" if c.get("visible_en_catalogo") is not False else "No",
+            "Subseccion de": c.get("padre") or "",
         }
         for c in data.get("categorias", [])
     ]

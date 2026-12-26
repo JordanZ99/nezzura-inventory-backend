@@ -86,7 +86,11 @@ class ActualizarLote(BaseModel):
 
 
 class CrearCategoria(BaseModel):
-    nombre: str = Field(..., min_length=1, description="Nombre de la categoría a crear")
+    nombre: str = Field(..., min_length=1, description="Nombre de la categoría o subsección a crear")
+    parent_id: Optional[str] = Field(
+        None,
+        description="Id de la categoría padre para crear una subsección (migración 110); None = sección raíz",
+    )
 
 
 class RenombrarCategoria(BaseModel):

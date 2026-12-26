@@ -119,7 +119,12 @@ CAMPOS_CONFIG = frozenset(
 CONTACTO_CAMPOS = (
     "telefono", "correo", "instagram", "facebook", "tiktok", "sitio_web", "maps",
 )
-CAMPOS_FILA_CONFIG = CAMPOS_CONFIG | {"contacto", "orden_categorias", "categorias_meta"}
+CAMPOS_FILA_CONFIG = CAMPOS_CONFIG | {
+    "contacto",
+    "orden_categorias",
+    "categorias_meta",
+    "categorias_padre",
+}
 
 # ── Campos de la fila de producto ─────────────────────────────────────────────
 CAMPOS_VARIACION = frozenset({"id", "nombre", "precio", "foto", "tamano_cm", "stock"})
@@ -319,6 +324,25 @@ def _limpiar_categorias_meta(valor, rev: _Revision) -> dict | None:
     return limpio
 
 
+def _limpiar_categorias_padre(valor, rev: _Revision) -> dict | None:
+    """Mapa subsección → sección padre (migración 110) del snapshot."""
+    if not isinstance(valor, dict):
+        rev.descartar("categorias_padre", "debe ser un objeto")
+        return None
+    if len(valor) > MAX_CATEGORIAS_ORDEN:
+        rev.descartar("categorias_padre", f"demasiadas categorías (máximo {MAX_CATEGORIAS_ORDEN})")
+        return None
+    limpio = {}
+    for hija, padre in valor.items():
+        hija_ok = _texto(hija, 100)
+        padre_ok = _texto(padre, 100)
+        if not hija_ok or not padre_ok or hija_ok == padre_ok:
+            rev.descartar("categorias_padre", "cada subsección necesita nombre de hija y padre válidos")
+            return None
+        limpio[hija_ok] = padre_ok
+    return limpio
+
+
 def _limpiar_config(data: dict, rev: _Revision) -> dict:
     for campo in data:
         if campo not in CAMPOS_FILA_CONFIG:
@@ -421,6 +445,11 @@ def _limpiar_config(data: dict, rev: _Revision) -> dict:
         meta = _limpiar_categorias_meta(data["categorias_meta"], rev)
         if meta is not None:
             limpio["categorias_meta"] = meta
+
+    if "categorias_padre" in data:
+        padres = _limpiar_categorias_padre(data["categorias_padre"], rev)
+        if padres is not None:
+            limpio["categorias_padre"] = padres
 
     return limpio
 

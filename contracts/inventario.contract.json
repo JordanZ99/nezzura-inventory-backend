@@ -15,7 +15,8 @@
         "precio_venta": { "type": "number", "description": "Precio de venta base" },
         "stock": { "type": "number", "description": "Stock total consolidado (suma de todos los lotes activos)" },
         "imagen": { "type": "string", "description": "URL de la imagen principal (Cloudinary). Valor por defecto: 'No hay foto'" },
-        "categoria": { "type": "array", "items": { "type": "string" }, "description": "Array de categorías asignadas al producto" },
+        "categoria": { "type": "array", "items": { "type": "string" }, "description": "Array de categorías asignadas al producto (subsección si pertenece a una)" },
+        "categoria_raiz": { "type": "array", "items": { "type": "string" }, "description": "Categorías raíz del producto (mig 110): POS/Mesas ocultan subsecciones y agrupan con esta" },
         "codigo_interno": { "type": ["string", "null"] },
         "codigo_barras": { "type": ["string", "null"] },
         "ubicacion": { "type": ["string", "null"] },
@@ -177,10 +178,13 @@
         "visible": { "type": "boolean", "default": true },
         "titulo_publico": { "type": "string", "description": "Título visible en el menú (mig 101); vacío = usar el nombre" },
         "nota": { "type": "string", "description": "Nota bajo el título de la sección en el menú (mig 101)" },
-        "orden": { "type": ["integer", "null"], "description": "Orden manual para el drag & drop del catálogo" }
+        "orden": { "type": ["integer", "null"], "description": "Orden manual para el drag & drop del catálogo; entre hermanas (raíces o hijas de un mismo padre)" },
+        "parent_id": { "type": ["string", "null"], "format": "uuid", "description": "Categoría padre (mig 110). null = sección raíz; una subsección no puede tener hijas" },
+        "padre": { "type": ["string", "null"], "description": "Nombre de la categoría padre; null en raíces" }
       },
       "campos_escritura_POST": {
-        "nombre": { "type": "string", "required": true, "minLength": 1 }
+        "nombre": { "type": "string", "required": true, "minLength": 1 },
+        "parent_id": { "type": ["string", "null"], "description": "Id de la sección padre para crear una subsección; null/omitido = sección raíz" }
       },
       "campos_escritura_PUT": {
         "nuevo_nombre": { "type": "string", "required": true, "minLength": 1 },

@@ -245,7 +245,13 @@ def _obtener_categorias_subquery(alias: str, visible_only: bool = False) -> str:
         alias: Alias de la tabla productos (e.g. 'p')
         visible_only: Si True, solo incluye categorías con visible_en_catalogo = true
     """
-    filtro_visible = "AND c.visible_en_catalogo = true" if visible_only else ""
+    # Si la categoría es una subsección, también exige que su sección padre
+    # sea visible: ocultar una sección oculta todas sus hijas en el catálogo.
+    filtro_visible = """AND c.visible_en_catalogo = true
+        AND (c.parent_id IS NULL OR EXISTS (
+            SELECT 1 FROM categorias pc_padre
+            WHERE pc_padre.id = c.parent_id AND pc_padre.visible_en_catalogo = true
+        ))""" if visible_only else ""
     return f"""COALESCE(
         (SELECT array_agg(c.nombre ORDER BY c.nombre)
          FROM producto_categorias pc
@@ -253,6 +259,22 @@ def _obtener_categorias_subquery(alias: str, visible_only: bool = False) -> str:
          WHERE pc.producto_id = {alias}.id {filtro_visible}),
         ARRAY['General']
     ) AS categoria"""
+
+
+def _obtener_categorias_raiz_subquery(alias: str) -> str:
+    """
+    Devuelve las categorías RAÍZ (sección padre si la asignada es subsección)
+    de un producto. POS/Mesas usan esta columna para ocultar las subsecciones:
+    los meseros ven todas las bebidas bajo 'Bebidas', no bajo 'Café'.
+    """
+    return f"""COALESCE(
+        (SELECT array_agg(DISTINCT raiz.nombre ORDER BY raiz.nombre)
+         FROM producto_categorias pc
+         JOIN categorias c ON pc.categoria_id = c.id
+         JOIN categorias raiz ON raiz.id = COALESCE(c.parent_id, c.id)
+         WHERE pc.producto_id = {alias}.id),
+        ARRAY['General']
+    ) AS categoria_raiz"""
 
 
 def _resolver_producto_id(producto: str, tenant_id: str) -> int | None:

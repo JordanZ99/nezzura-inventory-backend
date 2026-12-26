@@ -25,38 +25,57 @@ def listar_categorias(tenant_id: str) -> list[dict]:
             c.orden,
             c.titulo_publico,
             c.nota,
+            c.parent_id,
+            padre.nombre AS padre,
             COUNT(pc.producto_id) AS total_productos
         FROM categorias c
+        LEFT JOIN categorias padre ON padre.id = c.parent_id
         LEFT JOIN producto_categorias pc ON pc.categoria_id = c.id
         WHERE c.tenant_id = %s
         GROUP BY c.id, c.nombre, c.slug, c.visible_en_catalogo, c.orden,
-                 c.titulo_publico, c.nota
+                 c.titulo_publico, c.nota, c.parent_id, padre.nombre
         ORDER BY c.orden ASC NULLS LAST, c.nombre ASC
     """, (tenant_id,))
 
 
-def crear_categoria(nombre: str, tenant_id: str) -> dict:
+def crear_categoria(nombre: str, tenant_id: str, parent_id: str | None = None) -> dict:
     """
-    Crea una categoría nueva para el tenant.
-    Si ya existe, retorna la existente.
+    Crea una categoría nueva para el tenant. Con `parent_id` crea una
+    subsección (migración 110): el padre debe ser una categoría raíz del mismo
+    tenant y solo se admite un nivel. Si ya existe, retorna la existente.
 
     `orden` queda NULL: se muestra al final del listado personalizado
     (NULLS LAST) hasta que el tenant arrastre y guarde un reordenamiento.
     """
-    nombre = nombre.strip()
+    nombre = (nombre or "").strip()
+    if not nombre:
+        return {"ok": False, "mensaje": "El nombre de la categoría es obligatorio"}
+
+    parent = None
+    if parent_id:
+        parent = query(
+            "SELECT id, parent_id FROM categorias WHERE id = %s AND tenant_id = %s",
+            (str(parent_id), tenant_id),
+        )
+        if not parent:
+            return {"ok": False, "mensaje": "La sección padre no encontrada"}
+        if parent[0].get("parent_id"):
+            return {"ok": False, "mensaje": "Solo se permite un nivel de subsecciones"}
+
     slug = _slugify(nombre)
 
     result = query("""
-        INSERT INTO categorias (tenant_id, nombre, slug)
-        VALUES (%s, %s, %s)
+        INSERT INTO categorias (tenant_id, nombre, slug, parent_id)
+        VALUES (%s, %s, %s, %s)
         ON CONFLICT (tenant_id, nombre) DO NOTHING
-        RETURNING id, nombre, slug
-    """, (tenant_id, nombre, slug))
+        RETURNING id, nombre, slug, parent_id
+    """, (tenant_id, nombre, slug, str(parent_id) if parent_id else None))
 
     if not result:
         # Si no se insertó es porque ya existe, la recuperamos
         existente = query(
-            "SELECT id, nombre, slug FROM categorias WHERE nombre = %s AND tenant_id = %s",
+            "SELECT id, nombre, slug, parent_id FROM categorias "
+            "WHERE nombre = %s AND tenant_id = %s",
             (nombre, tenant_id)
         )
         if existente:
@@ -114,6 +133,18 @@ def eliminar_categoria_de_productos(categoria: str, tenant_id: str) -> dict:
         }
 
     cat_id = result[0]["id"]
+
+    # Una sección con subsecciones no se borra en silencio: primero hay que
+    # vaciarla/mover sus hijas para no perder productos ni jerarquía.
+    hijas = query(
+        "SELECT COUNT(*) AS count FROM categorias WHERE parent_id = %s AND tenant_id = %s",
+        (cat_id, tenant_id),
+    )
+    if hijas and hijas[0]["count"]:
+        return {
+            "ok": False,
+            "mensaje": "La sección tiene subsecciones; elimínalas o muévelas primero",
+        }
 
     # Contar cuántos productos tenían esta categoría
     affected = query(
@@ -217,19 +248,42 @@ def toggle_visibilidad_categoria(categoria: str, tenant_id: str) -> dict:
 
 def reordenar_categorias(tenant_id: str, ordenes: list[dict]) -> dict:
     """
-    Guarda el orden de las categorías tras un drag & drop desde
-    Personalización > Catálogo: [{id, orden}] con orden 1..N según la lista
-    visible (mismo patrón que reordenar_mesas / reordenar_imagenes).
+    Guarda el orden de categorías tras un drag & drop desde Personalización >
+    Catálogo: [{id, orden}] con orden 1..N. Tras la migración 110 el orden se
+    guarda entre HERMANAS: todas las filas enviadas deben pertenecer al mismo
+    nivel (raíces o hijas de un mismo padre). El frontend envía una lista por
+    nivel para poder ordenar secciones y subsecciones por separado.
     """
     if not ordenes:
         return {"ok": True}
+
+    ids = [fila.get("id") for fila in ordenes]
+    if any(not i for i in ids) or len(set(ids)) != len(ids):
+        return {"ok": False, "mensaje": "Hay categorías repetidas o sin id en el orden"}
+
+    filas = query(
+        "SELECT id, parent_id FROM categorias WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
+        (tenant_id, ids),
+    )
+    if len(filas) != len(ids):
+        return {"ok": False, "mensaje": "Alguna categoría no pertenece a tu cuenta"}
+
+    padres = {fila.get("parent_id") for fila in filas}
+    if len(padres) > 1:
+        return {"ok": False, "mensaje": "Solo se pueden reordenar categorías del mismo nivel"}
+
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             for fila in ordenes:
+                try:
+                    orden = int(fila["orden"])
+                except (KeyError, TypeError, ValueError):
+                    conn.rollback()
+                    return {"ok": False, "mensaje": "Cada categoría necesita un orden numérico"}
                 cur.execute(
                     "UPDATE categorias SET orden = %s WHERE id = %s AND tenant_id = %s",
-                    (int(fila["orden"]), fila["id"], tenant_id)
+                    (orden, fila["id"], tenant_id)
                 )
                 if cur.rowcount == 0:
                     conn.rollback()

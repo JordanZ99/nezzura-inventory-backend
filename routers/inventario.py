@@ -302,8 +302,8 @@ def obtener_categorias(tenant_id: str = Depends(requiere_alguno_tenant("inventar
 
 @router.post("/categoria/crear")
 def crear_categoria_endpoint(data: CrearCategoria, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
-    """Crea una categoría nueva o devuelve la existente si ya existe."""
-    return crear_categoria(data.nombre, tenant_id)
+    """Crea una categoría o subsección nueva; devuelve la existente si ya existe."""
+    return crear_categoria(data.nombre, tenant_id, data.parent_id)
 
 
 @router.patch("/categoria/{categoria}")

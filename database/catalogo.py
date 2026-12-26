@@ -482,6 +482,17 @@ def obtener_catalogo_publico(slug: str) -> dict:
         if (fila.get("titulo_publico") or fila.get("nota"))
     }
 
+    # 4-ter. Subsecciones (migración 110): mapa hijo → padre. Las raíces no
+    # aparecen en el mapa. El frontend arma el árbol sección → subsección con
+    # esto y `orden_categorias` (que ordena hermanas).
+    filas_padre = query(
+        "SELECT h.nombre AS hija, p.nombre AS padre "
+        "FROM categorias h JOIN categorias p ON p.id = h.parent_id "
+        "WHERE h.tenant_id = %s",
+        (tenant_id,),
+    )
+    categorias_padre = {fila["hija"]: fila["padre"] for fila in filas_padre}
+
     # 5. Contacto y config pública: helpers compartidos con el snapshot del
     #    Modo Local (database/catalogo_publicado.py).
     return {
@@ -489,6 +500,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "productos": productos,
         "orden_categorias": mapa_orden,
         "categorias_meta": categorias_meta,
+        "categorias_padre": categorias_padre,
         "contacto": _contacto_publico(cfg),
         # Idiomas activos (migración 104): solo metadatos; el JSON de contenido
         # se descarga bajo demanda desde /traduccion/{idioma}.
@@ -596,12 +608,15 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
     contacto_snap = extra.pop("contacto", None)
     orden_snap = extra.pop("orden_categorias", None)
     categorias_meta_snap = extra.pop("categorias_meta", None)
+    categorias_padre_snap = extra.pop("categorias_padre", None)
     if not isinstance(contacto_snap, dict):
         contacto_snap = {}
     if not isinstance(orden_snap, dict):
         orden_snap = {}
     if not isinstance(categorias_meta_snap, dict):
         categorias_meta_snap = {}
+    if not isinstance(categorias_padre_snap, dict):
+        categorias_padre_snap = {}
 
     productos = []
     for fila in snapshot:
@@ -635,6 +650,7 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
         "productos": productos,
         "orden_categorias": orden_snap,
         "categorias_meta": categorias_meta_snap,
+        "categorias_padre": categorias_padre_snap,
         "contacto": {**_contacto_publico(cfg), **contacto_snap},
         "giro": cfg.get("giro") or "tienda",
     }
