@@ -25,6 +25,7 @@
         "relacion_imagen": { "type": "string", "enum": ["1:1", "4:5"] },
         "permitir_descarga": { "type": "boolean" },
         "ocultar_agotados": { "type": "boolean" },
+        "controlar_inventario": { "type": "boolean", "description": "Derivado de tenants.controlar_inventario (migración 109): false = el catálogo ignora stock/agotados y ocultar_agotados no filtra productos de stock" },
         "canasta_activada": { "type": "boolean", "description": "Canasta de compras visible en el catálogo (migración 083)" },
         "canasta_destino": { "type": "string", "enum": ["whatsapp", "instagram"], "description": "A dónde se dirige el checkout: wa.me con texto completo o DM de Instagram (mensaje copiado al portapapeles)" },
         "canasta_mensaje": { "type": "string", "description": "Apertura del mensaje del pedido (mig 084). Vacío = '¡Hola {título}! Quiero hacer un pedido:' sin emoji" },

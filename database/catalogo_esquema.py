@@ -72,6 +72,7 @@ _CONFIG_BOOL = {
     "mostrar_categorias",
     "permitir_descarga",
     "ocultar_agotados",
+    "controlar_inventario",
     "banner_mostrar_texto",
     "banner_mostrar_logo",
     "banner_mostrar_redes",

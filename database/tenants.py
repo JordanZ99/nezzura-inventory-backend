@@ -26,6 +26,7 @@ DIAS_VALIDOS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "
 CAMPOS_PERFIL = (
     "modo_precio_sugerido", "zona_horaria", "metodo_pago_default",
     "gasto_comision_automatico", "dias_cerrados",
+    "controlar_inventario",
     "clientes_activos", "cliente_campos",
     "puntos_activos", "puntos_valor_punto", "puntos_modo",
     "puntos_gasto_monto", "puntos_gasto_pts", "puntos_fijos",
@@ -78,6 +79,7 @@ def leer_config_perfil(tenant_id: str) -> dict:
     que la migración 095 cerró las tablas de negocio a anon/authenticated."""
     fila = query(
         "SELECT modo_precio_sugerido, zona_horaria, metodo_pago_default, gasto_comision_automatico, dias_cerrados, "
+        "controlar_inventario, "
         "clientes_activos, cliente_campos, puntos_activos, puntos_valor_punto, puntos_modo, "
         "puntos_gasto_monto, puntos_gasto_pts, puntos_fijos, moratorios, "
         "empresa, logo, plan, giro, modulos, "
@@ -94,6 +96,8 @@ def leer_config_perfil(tenant_id: str) -> dict:
         "gasto_comision_automatico": bool(f["gasto_comision_automatico"]) if fila else False,
         # ── Días de descanso (051): JSONB → lista limpia o lista vacía
         "dias_cerrados": [d for d in (f.get("dias_cerrados") or []) if isinstance(d, str)] if fila else [],
+        # ── Modo sin inventario (109): default TRUE = controla existencias ──
+        "controlar_inventario": (f.get("controlar_inventario") is not False) if fila else True,
         # ── Cartera de clientes (038) ──
         "clientes_activos": bool(f.get("clientes_activos")) if fila else False,
         "cliente_campos": normalizar_campos_cliente(f.get("cliente_campos")),
@@ -144,6 +148,11 @@ def actualizar_config_perfil(campos: dict, tenant_id: str) -> dict:
         execute("UPDATE tenants SET gasto_comision_automatico = %s WHERE id = %s",
                 (bool(campos["gasto_comision_automatico"]), tenant_id))
         respuesta["gasto_comision_automatico"] = bool(campos["gasto_comision_automatico"])
+
+    if campos.get("controlar_inventario") is not None:
+        execute("UPDATE tenants SET controlar_inventario = %s WHERE id = %s",
+                (bool(campos["controlar_inventario"]), tenant_id))
+        respuesta["controlar_inventario"] = bool(campos["controlar_inventario"])
 
     if campos.get("dias_cerrados") is not None:
         dias_cerrados = campos["dias_cerrados"]

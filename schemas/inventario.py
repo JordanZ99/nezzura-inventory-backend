@@ -136,6 +136,9 @@ class ActualizarPerfil(BaseModel):
     zona_horaria: Optional[str] = None
     metodo_pago_default: Optional[str] = None
     gasto_comision_automatico: Optional[bool] = None
+    # ── Modo sin inventario (migración 109): FALSE oculta stock/agotados en
+    #    POS, tarjetas de producto, catálogo público y avisos al cobrar. ──
+    controlar_inventario: Optional[bool] = None
     # ── Días de descanso (migración 051): lista de días en que el negocio no abre.
     #    ['lunes'..'domingo']; [] = abre todos. La usa el Análisis Inteligente para
     #    no sugerir promos en días cerrados ni contarlos en la concentración.

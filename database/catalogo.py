@@ -287,7 +287,8 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
         "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, "
-        "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro "
+        "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
+        "       t.controlar_inventario "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
         "WHERE cc.slug = %s AND cc.activo = true",
@@ -401,7 +402,9 @@ def obtener_catalogo_publico(slug: str) -> dict:
         # El stock solo controla disponibilidad en productos de inventario:
         # compuesto/servicio (sin lotes) nunca deben verse "Agotados" y la
         # ausencia de `stock` indica al frontend que la variación siempre está.
-        if (v.get("tipo_producto") or "stock") == "stock":
+        # Con controlar_inventario=false tampoco se expone (modo menú).
+        controla_inventario = cfg.get("controlar_inventario") is not False
+        if (v.get("tipo_producto") or "stock") == "stock" and controla_inventario:
             item["stock"] = float(v["stock"] or 0)
         variaciones_por_producto.setdefault(v["producto"], []).append(item)
 
@@ -445,7 +448,9 @@ def obtener_catalogo_publico(slug: str) -> dict:
         p["precios"] = [] if p["variaciones"] else precios_por_producto.get(p["producto"], [])
 
     # Si el tenant oculta los productos agotados, excluirlos de la respuesta.
-    if bool(cfg.get("ocultar_agotados")):
+    # En modo sin inventario (controlar_inventario=false) nada se considera
+    # agotado: no se filtra ningún producto de stock.
+    if bool(cfg.get("ocultar_agotados")) and cfg.get("controlar_inventario") is not False:
         productos = [
             p for p in productos
             if p.get("tipo_producto") in ("servicio", "compuesto") or (p.get("stock_total") or 0) > 0
@@ -531,6 +536,9 @@ def _config_publica(cfg: dict) -> dict:
         "columnas_movil": cfg.get("columnas_movil") or 2,
         "permitir_descarga": bool(cfg.get("permitir_descarga")),
         "ocultar_agotados": bool(cfg.get("ocultar_agotados")),
+        # Modo sin inventario (migración 109): el catálogo público ignora el
+        # stock (sin "Agotado"/unidades) cuando el negocio no controla existencias.
+        "controlar_inventario": cfg.get("controlar_inventario") is not False,
         "banner_url": cfg.get("banner_url") or "",
         "banner_url_movil": cfg.get("banner_url_movil") or "",
         "hero_estilo": cfg.get("hero_estilo") or "gradiente",
