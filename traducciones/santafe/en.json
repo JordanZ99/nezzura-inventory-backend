@@ -4,13 +4,27 @@
     "mensaje_cierre": "THANK YOU FOR YOUR VISIT"
   },
   "hero": {
-    "el_mukl61oxgauf": { "texto": "SANTA FÉ" },
-    "el_muklk6ojt0pa": { "texto": "VIEW THE MENU" },
-    "el_mukn8b9ojn86": { "texto": "The Grill Corner" },
-    "el_muw77p5ze2o8": { "texto": "HOW TO GET HERE" },
-    "el_mukpt7nkbe5t": { "texto": "Santa Fé" },
-    "el_mukptvjiu2t8": { "texto": "The Grill Corner" },
-    "el_mukpv6g4t9ut": { "texto": "View the Menu" }
+    "el_mukl61oxgauf": {
+      "texto": "SANTA FÉ"
+    },
+    "el_muklk6ojt0pa": {
+      "texto": "VIEW THE MENU"
+    },
+    "el_mukn8b9ojn86": {
+      "texto": "The Grill Corner"
+    },
+    "el_muw77p5ze2o8": {
+      "texto": "HOW TO GET HERE"
+    },
+    "el_mukpt7nkbe5t": {
+      "texto": "Santa Fé"
+    },
+    "el_mukptvjiu2t8": {
+      "texto": "The Grill Corner"
+    },
+    "el_mukpv6g4t9ut": {
+      "texto": "View the Menu"
+    }
   },
   "categorias": {
     "Del Rancho": {
@@ -25,11 +39,6 @@
     },
     "Bebidas": {
       "nombre": "Drinks",
-      "titulo": "To Pair with Your Food",
-      "nota": ""
-    },
-    "Coctelería": {
-      "nombre": "Cocktails",
       "titulo": "To Pair with Your Food",
       "nota": ""
     },
@@ -51,16 +60,80 @@
     "Hamburguesas y Hot Dogs": {
       "nombre": "Burgers & Hot Dogs",
       "titulo": "Burgers & Hot Dogs",
-      "nota": "The beef for all our burgers follows Grandma Aurora's recipe. You can't miss them! They are served with French fries topped with Parmesan cheese.\n\nWinner of Best Hot Dog in Chetumal 2025, an exclusive Santa Fe recipe. Choose between turkey or beef sausage, wrapped in crispy bacon, hugged by a breaded flour tortilla and golden-brown to perfection for an irresistible texture. Crowned with shredded coconut and ball cheese, and enhanced with a delicate touch of ponzu sauce and our special house cream."
+      "nota": ""
+    },
+    "Refrescos": {
+      "nombre": "Soft Drinks",
+      "titulo": "Soft Drinks",
+      "nota": ""
+    },
+    "Aguas frescas": {
+      "nombre": "Fresh Fruit Waters",
+      "titulo": "Fresh Fruit Waters",
+      "nota": ""
+    },
+    "Agua natural": {
+      "nombre": "Bottled Water",
+      "titulo": "Bottled Water",
+      "nota": ""
+    },
+    "Limonadas": {
+      "nombre": "Lemonades",
+      "titulo": "Lemonades",
+      "nota": ""
+    },
+    "Café": {
+      "nombre": "Coffee",
+      "titulo": "Coffee",
+      "nota": ""
+    },
+    "Cervezas": {
+      "nombre": "Beers",
+      "titulo": "Beers",
+      "nota": ""
+    },
+    "Vasos preparados": {
+      "nombre": "Prepared Glasses",
+      "titulo": "Prepared Glasses",
+      "nota": ""
+    },
+    "Vinos y Coctelería": {
+      "nombre": "Wines & Cocktails",
+      "titulo": "Wines & Cocktails",
+      "nota": ""
+    },
+    "Hamburguesas": {
+      "nombre": "Burgers",
+      "titulo": "Burgers",
+      "nota": "The beef for all our burgers follows Grandma Aurora's recipe. You can't miss them! They are served with French fries topped with Parmesan cheese."
+    },
+    "Hot Dogs": {
+      "nombre": "Hot Dogs",
+      "titulo": "Hot Dogs",
+      "nota": "Winner of Best Hot Dog in Chetumal 2025, an exclusive Santa Fe recipe. Choose between turkey or beef sausage, wrapped in crispy bacon, hugged by a breaded flour tortilla and golden-brown to perfection for an irresistible texture. Crowned with shredded coconut and ball cheese, and enhanced with a delicate touch of ponzu sauce and our special house cream."
+    },
+    "Cortes de carne": {
+      "nombre": "Beef Cuts",
+      "titulo": "Beef Cuts",
+      "nota": ""
+    },
+    "Pollo": {
+      "nombre": "Chicken",
+      "titulo": "Chicken",
+      "nota": ""
+    },
+    "Pescado": {
+      "nombre": "Fish",
+      "titulo": "Fish",
+      "nota": ""
+    },
+    "Destilados": {
+      "nombre": "Spirits",
+      "titulo": "SPIRITS (1.5 OZ)",
+      "nota": "INCLUDES 1 MIXER"
     }
   },
   "productos": {
-    "Agua Mineral": {
-      "nombre": "Mineral Water"
-    },
-    "Agua Natural Embotellada": {
-      "nombre": "Bottled Natural Water"
-    },
     "Aguacate 200 grs": {
       "nombre": "Avocado 200 g",
       "descripcion": "Fresh sliced avocado"
@@ -84,9 +157,6 @@
     "Azteca (150 grs)": {
       "nombre": "Azteca (150 g)",
       "descripcion": "Very Mexican. Cheese blend + beans + guacamole + chorizo + Macha mayonnaise."
-    },
-    "Café Americano": {
-      "nombre": "Americano Coffee"
     },
     "Camarones 80 grs": {
       "nombre": "Shrimp 80 g",
@@ -124,12 +194,6 @@
     },
     "Licor del 43": {
       "nombre": "Licor 43"
-    },
-    "Limonada Mineral": {
-      "nombre": "Mineral Lemonade"
-    },
-    "Limonada Natural": {
-      "nombre": "Natural Lemonade"
     },
     "Milanesa Empanizada de Pollo (200 grs)": {
       "nombre": "Breaded Chicken Cutlet (200 g)",
@@ -238,11 +302,95 @@
     },
     "Whisky Etiqueta Roja": {
       "nombre": "Red Label Whisky"
+    },
+    "Baileys": {
+      "nombre": "Baileys"
+    },
+    "Café": {
+      "nombre": "Coffee"
+    },
+    "Carajillo 43": {
+      "nombre": "Carajillo 43"
+    },
+    "Carajillo Baileys": {
+      "nombre": "Carajillo Baileys"
+    },
+    "Coca-Cola Regular": {
+      "nombre": "Coca-Cola Regular"
+    },
+    "Corona": {
+      "nombre": "Corona"
+    },
+    "Embotellada": {
+      "nombre": "Bottled Water"
+    },
+    "Horchata": {
+      "nombre": "Horchata"
+    },
+    "Jamaica": {
+      "nombre": "Hibiscus Water"
+    },
+    "Limonada": {
+      "nombre": "Lemonade"
+    },
+    "Mezcal 400 Conejos": {
+      "nombre": "Mezcal 400 Conejos"
+    },
+    "Modelo Especial": {
+      "nombre": "Modelo Especial"
+    },
+    "Negra Modelo": {
+      "nombre": "Negra Modelo"
+    },
+    "Sidral Mundet": {
+      "nombre": "Sidral Mundet"
+    },
+    "Tamarindo": {
+      "nombre": "Tamarind Water"
+    },
+    "Tequila": {
+      "nombre": "Tequila"
+    },
+    "Tinto de Verano": {
+      "nombre": "Summer Red Wine"
+    },
+    "Victoria": {
+      "nombre": "Victoria"
+    },
+    "Vino blanco Chardonnay": {
+      "nombre": "White Wine Chardonnay"
+    },
+    "Vino tinto Cabernet": {
+      "nombre": "Red Wine Cabernet"
+    },
+    "Vino tinto Malbec": {
+      "nombre": "Red Wine Malbec"
+    },
+    "Vino tinto Merlot": {
+      "nombre": "Red Wine Merlot"
     }
   },
   "variaciones": {
     "207": "Garlic Oil",
     "208": "Garlic Mojo",
-    "209": "Breaded"
+    "209": "Breaded",
+    "246": "Natural",
+    "247": "Mineral",
+    "248": "Natural",
+    "249": "Mineral",
+    "250": "Natural",
+    "251": "Americano",
+    "252": "Espresso",
+    "253": "Glass",
+    "254": "Bottle",
+    "255": "Glass",
+    "256": "Bottle",
+    "257": "Glass",
+    "258": "Bottle",
+    "259": "Glass",
+    "260": "Bottle",
+    "261": "Blanco",
+    "262": "Añejo",
+    "263": "Cristalino"
   }
 }

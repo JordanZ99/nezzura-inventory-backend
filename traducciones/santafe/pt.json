@@ -4,13 +4,27 @@
     "mensaje_cierre": "OBRIGADO PELA SUA VISITA"
   },
   "hero": {
-    "el_mukl61oxgauf": { "texto": "SANTA FÉ" },
-    "el_muklk6ojt0pa": { "texto": "VER O CARDÁPIO" },
-    "el_mukn8b9ojn86": { "texto": "O recanto da grelha" },
-    "el_muw77p5ze2o8": { "texto": "COMO CHEGAR" },
-    "el_mukpt7nkbe5t": { "texto": "Santa Fé" },
-    "el_mukptvjiu2t8": { "texto": "O recanto da grelha" },
-    "el_mukpv6g4t9ut": { "texto": "Ver o cardápio" }
+    "el_mukl61oxgauf": {
+      "texto": "SANTA FÉ"
+    },
+    "el_muklk6ojt0pa": {
+      "texto": "VER O CARDÁPIO"
+    },
+    "el_mukn8b9ojn86": {
+      "texto": "O recanto da grelha"
+    },
+    "el_muw77p5ze2o8": {
+      "texto": "COMO CHEGAR"
+    },
+    "el_mukpt7nkbe5t": {
+      "texto": "Santa Fé"
+    },
+    "el_mukptvjiu2t8": {
+      "texto": "O recanto da grelha"
+    },
+    "el_mukpv6g4t9ut": {
+      "texto": "Ver o cardápio"
+    }
   },
   "categorias": {
     "Del Rancho": {
@@ -25,11 +39,6 @@
     },
     "Bebidas": {
       "nombre": "Bebidas",
-      "titulo": "Para acompanhar seus pratos",
-      "nota": ""
-    },
-    "Coctelería": {
-      "nombre": "Coquetéis",
       "titulo": "Para acompanhar seus pratos",
       "nota": ""
     },
@@ -51,16 +60,80 @@
     "Hamburguesas y Hot Dogs": {
       "nombre": "Hambúrgueres e cachorros-quentes",
       "titulo": "Hambúrgueres e cachorros-quentes",
-      "nota": "A carne de todos os nossos hambúrgueres segue a receita da Vovó Aurora. Você não pode deixar de prová-los! São acompanhados de batatas fritas com queijo parmesão.\n\nVencedor do Melhor Cachorro-Quente de Chetumal 2025, receita exclusiva da Santa Fe. Escolha entre salsicha de peru ou de carne bovina, envolta em bacon crocante, abraçada por uma tortilha de farinha empanada e dourada na medida certa, até atingir uma textura irresistível. É coroado com coco ralado e queijo bola, e realçado com um delicado toque de molho ponzu e nosso creme especial da casa."
+      "nota": ""
+    },
+    "Refrescos": {
+      "nombre": "Refrigerantes",
+      "titulo": "Refrigerantes",
+      "nota": ""
+    },
+    "Aguas frescas": {
+      "nombre": "Águas de frutas frescas",
+      "titulo": "Águas de frutas frescas",
+      "nota": ""
+    },
+    "Agua natural": {
+      "nombre": "Água engarrafada",
+      "titulo": "Água engarrafada",
+      "nota": ""
+    },
+    "Limonadas": {
+      "nombre": "Limonadas",
+      "titulo": "Limonadas",
+      "nota": ""
+    },
+    "Café": {
+      "nombre": "Café",
+      "titulo": "Café",
+      "nota": ""
+    },
+    "Cervezas": {
+      "nombre": "Cervejas",
+      "titulo": "Cervejas",
+      "nota": ""
+    },
+    "Vasos preparados": {
+      "nombre": "Copos preparados",
+      "titulo": "Copos preparados",
+      "nota": ""
+    },
+    "Vinos y Coctelería": {
+      "nombre": "Vinhos e coquetéis",
+      "titulo": "Vinhos e coquetéis",
+      "nota": ""
+    },
+    "Hamburguesas": {
+      "nombre": "Hambúrgueres",
+      "titulo": "Hambúrgueres",
+      "nota": "A carne de todos os nossos hambúrgueres segue a receita da Vovó Aurora. Você não pode deixar de prová-los! São acompanhados de batatas fritas com queijo parmesão."
+    },
+    "Hot Dogs": {
+      "nombre": "Cachorros-quentes",
+      "titulo": "Cachorros-quentes",
+      "nota": "Vencedor do Melhor Cachorro-Quente de Chetumal 2025, receita exclusiva da Santa Fe. Escolha entre salsicha de peru ou de carne bovina, envolta em bacon crocante, abraçada por uma tortilha de farinha empanada e dourada na medida certa, até atingir uma textura irresistível. É coroado com coco ralado e queijo bola, e realçado com um delicado toque de molho ponzu e nosso creme especial da casa."
+    },
+    "Cortes de carne": {
+      "nombre": "Cortes de carne",
+      "titulo": "Cortes de carne",
+      "nota": ""
+    },
+    "Pollo": {
+      "nombre": "Frango",
+      "titulo": "Frango",
+      "nota": ""
+    },
+    "Pescado": {
+      "nombre": "Peixe",
+      "titulo": "Peixe",
+      "nota": ""
+    },
+    "Destilados": {
+      "nombre": "Destilados",
+      "titulo": "DESTILADOS (1.5 OZ)",
+      "nota": "INCLUI 1 MISTURADOR"
     }
   },
   "productos": {
-    "Agua Mineral": {
-      "nombre": "Água mineral"
-    },
-    "Agua Natural Embotellada": {
-      "nombre": "Água natural engarrafada"
-    },
     "Aguacate 200 grs": {
       "nombre": "Abacate 200 g",
       "descripcion": "Abacate fresco em fatias"
@@ -84,9 +157,6 @@
     "Azteca (150 grs)": {
       "nombre": "Azteca (150 g)",
       "descripcion": "Muito mexicano. Mix de queijos + feijão + guacamole + chorizo + maionese Macha."
-    },
-    "Café Americano": {
-      "nombre": "Café americano"
     },
     "Camarones 80 grs": {
       "nombre": "Camarões 80 g",
@@ -124,12 +194,6 @@
     },
     "Licor del 43": {
       "nombre": "Licor 43"
-    },
-    "Limonada Mineral": {
-      "nombre": "Limonada mineral"
-    },
-    "Limonada Natural": {
-      "nombre": "Limonada natural"
     },
     "Milanesa Empanizada de Pollo (200 grs)": {
       "nombre": "Milanesa empanada de frango (200 g)",
@@ -238,11 +302,95 @@
     },
     "Whisky Etiqueta Roja": {
       "nombre": "Whisky rótulo vermelho"
+    },
+    "Baileys": {
+      "nombre": "Baileys"
+    },
+    "Café": {
+      "nombre": "Café"
+    },
+    "Carajillo 43": {
+      "nombre": "Carajillo 43"
+    },
+    "Carajillo Baileys": {
+      "nombre": "Carajillo Baileys"
+    },
+    "Coca-Cola Regular": {
+      "nombre": "Coca-Cola Regular"
+    },
+    "Corona": {
+      "nombre": "Corona"
+    },
+    "Embotellada": {
+      "nombre": "Água engarrafada"
+    },
+    "Horchata": {
+      "nombre": "Horchata"
+    },
+    "Jamaica": {
+      "nombre": "Água de hibisco"
+    },
+    "Limonada": {
+      "nombre": "Limonada"
+    },
+    "Mezcal 400 Conejos": {
+      "nombre": "Mezcal 400 Conejos"
+    },
+    "Modelo Especial": {
+      "nombre": "Modelo Especial"
+    },
+    "Negra Modelo": {
+      "nombre": "Negra Modelo"
+    },
+    "Sidral Mundet": {
+      "nombre": "Sidral Mundet"
+    },
+    "Tamarindo": {
+      "nombre": "Água de tamarindo"
+    },
+    "Tequila": {
+      "nombre": "Tequila"
+    },
+    "Tinto de Verano": {
+      "nombre": "Vinho tinto de verão"
+    },
+    "Victoria": {
+      "nombre": "Victoria"
+    },
+    "Vino blanco Chardonnay": {
+      "nombre": "Vinho branco Chardonnay"
+    },
+    "Vino tinto Cabernet": {
+      "nombre": "Vinho tinto Cabernet"
+    },
+    "Vino tinto Malbec": {
+      "nombre": "Vinho tinto Malbec"
+    },
+    "Vino tinto Merlot": {
+      "nombre": "Vinho tinto Merlot"
     }
   },
   "variaciones": {
     "207": "Ao alho",
     "208": "Ao molho de alho",
-    "209": "Empanado"
+    "209": "Empanado",
+    "246": "Natural",
+    "247": "Mineral",
+    "248": "Natural",
+    "249": "Mineral",
+    "250": "Natural",
+    "251": "Americano",
+    "252": "Espresso",
+    "253": "Copo",
+    "254": "Garrafa",
+    "255": "Copo",
+    "256": "Garrafa",
+    "257": "Copo",
+    "258": "Garrafa",
+    "259": "Copo",
+    "260": "Garrafa",
+    "261": "Blanco",
+    "262": "Añejo",
+    "263": "Cristalino"
   }
 }

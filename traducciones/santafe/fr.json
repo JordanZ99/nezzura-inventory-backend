@@ -4,13 +4,27 @@
     "mensaje_cierre": "MERCI DE VOTRE VISITE"
   },
   "hero": {
-    "el_mukl61oxgauf": { "texto": "SANTA FÉ" },
-    "el_muklk6ojt0pa": { "texto": "VOIR LA CARTE" },
-    "el_mukn8b9ojn86": { "texto": "Le coin du grill" },
-    "el_muw77p5ze2o8": { "texto": "COMMENT VENIR" },
-    "el_mukpt7nkbe5t": { "texto": "Santa Fé" },
-    "el_mukptvjiu2t8": { "texto": "Le coin du grill" },
-    "el_mukpv6g4t9ut": { "texto": "Voir la carte" }
+    "el_mukl61oxgauf": {
+      "texto": "SANTA FÉ"
+    },
+    "el_muklk6ojt0pa": {
+      "texto": "VOIR LA CARTE"
+    },
+    "el_mukn8b9ojn86": {
+      "texto": "Le coin du grill"
+    },
+    "el_muw77p5ze2o8": {
+      "texto": "COMMENT VENIR"
+    },
+    "el_mukpt7nkbe5t": {
+      "texto": "Santa Fé"
+    },
+    "el_mukptvjiu2t8": {
+      "texto": "Le coin du grill"
+    },
+    "el_mukpv6g4t9ut": {
+      "texto": "Voir la carte"
+    }
   },
   "categorias": {
     "Del Rancho": {
@@ -25,11 +39,6 @@
     },
     "Bebidas": {
       "nombre": "Boissons",
-      "titulo": "Pour accompagner vos plats",
-      "nota": ""
-    },
-    "Coctelería": {
-      "nombre": "Cocktails",
       "titulo": "Pour accompagner vos plats",
       "nota": ""
     },
@@ -51,16 +60,80 @@
     "Hamburguesas y Hot Dogs": {
       "nombre": "Burgers et hot-dogs",
       "titulo": "Burgers et hot-dogs",
-      "nota": "La viande de tous nos burgers suit la recette de Grand-mère Aurora. Vous ne pouvez pas les manquer ! Ils sont servis avec des frites au parmesan.\n\nLauréat du Meilleur Hot-Dog de Chetumal 2025, une recette exclusive de Santa Fe. Choisissez entre la saucisse de dinde ou de bœuf, enveloppée de bacon croustillant, nichée dans une tortilla de farine panée et dorée à la perfection, pour une texture irrésistible. Le tout est couronné de noix de coco râpée et de fromage de bola, puis relevé d'une délicate touche de sauce ponzu et de notre crème maison spéciale."
+      "nota": ""
+    },
+    "Refrescos": {
+      "nombre": "Sodas",
+      "titulo": "Sodas",
+      "nota": ""
+    },
+    "Aguas frescas": {
+      "nombre": "Eaux fraîches aux fruits",
+      "titulo": "Eaux fraîches aux fruits",
+      "nota": ""
+    },
+    "Agua natural": {
+      "nombre": "Eau en bouteille",
+      "titulo": "Eau en bouteille",
+      "nota": ""
+    },
+    "Limonadas": {
+      "nombre": "Limonades",
+      "titulo": "Limonades",
+      "nota": ""
+    },
+    "Café": {
+      "nombre": "Café",
+      "titulo": "Café",
+      "nota": ""
+    },
+    "Cervezas": {
+      "nombre": "Bières",
+      "titulo": "Bières",
+      "nota": ""
+    },
+    "Vasos preparados": {
+      "nombre": "Verres préparés",
+      "titulo": "Verres préparés",
+      "nota": ""
+    },
+    "Vinos y Coctelería": {
+      "nombre": "Vins et cocktails",
+      "titulo": "Vins et cocktails",
+      "nota": ""
+    },
+    "Hamburguesas": {
+      "nombre": "Burgers",
+      "titulo": "Burgers",
+      "nota": "La viande de tous nos burgers suit la recette de Grand-mère Aurora. Vous ne pouvez pas les manquer ! Ils sont servis avec des frites au parmesan."
+    },
+    "Hot Dogs": {
+      "nombre": "Hot-dogs",
+      "titulo": "Hot-dogs",
+      "nota": "Lauréat du Meilleur Hot-Dog de Chetumal 2025, une recette exclusive de Santa Fe. Choisissez entre la saucisse de dinde ou de bœuf, enveloppée de bacon croustillant, nichée dans une tortilla de farine panée et dorée à la perfection, pour une texture irrésistible. Le tout est couronné de noix de coco râpée et de fromage de bola, puis relevé d'une délicate touche de sauce ponzu et de notre crème maison spéciale."
+    },
+    "Cortes de carne": {
+      "nombre": "Coupes de viande",
+      "titulo": "Coupes de viande",
+      "nota": ""
+    },
+    "Pollo": {
+      "nombre": "Poulet",
+      "titulo": "Poulet",
+      "nota": ""
+    },
+    "Pescado": {
+      "nombre": "Poisson",
+      "titulo": "Poisson",
+      "nota": ""
+    },
+    "Destilados": {
+      "nombre": "Spiritueux",
+      "titulo": "SPIRITUEUX (1.5 OZ)",
+      "nota": "COMPREND 1 MÉLANGEUR"
     }
   },
   "productos": {
-    "Agua Mineral": {
-      "nombre": "Eau minérale"
-    },
-    "Agua Natural Embotellada": {
-      "nombre": "Eau naturelle en bouteille"
-    },
     "Aguacate 200 grs": {
       "nombre": "Avocat 200 g",
       "descripcion": "Avocat frais en tranches"
@@ -84,9 +157,6 @@
     "Azteca (150 grs)": {
       "nombre": "Azteca (150 g)",
       "descripcion": "Très mexicain. Mélange de fromages + haricots + guacamole + chorizo + mayonnaise Macha."
-    },
-    "Café Americano": {
-      "nombre": "Café américain"
     },
     "Camarones 80 grs": {
       "nombre": "Crevettes 80 g",
@@ -124,12 +194,6 @@
     },
     "Licor del 43": {
       "nombre": "Liqueur 43"
-    },
-    "Limonada Mineral": {
-      "nombre": "Limonade minérale"
-    },
-    "Limonada Natural": {
-      "nombre": "Limonade naturelle"
     },
     "Milanesa Empanizada de Pollo (200 grs)": {
       "nombre": "Escalope de poulet panée (200 g)",
@@ -238,11 +302,95 @@
     },
     "Whisky Etiqueta Roja": {
       "nombre": "Whisky Red Label"
+    },
+    "Baileys": {
+      "nombre": "Baileys"
+    },
+    "Café": {
+      "nombre": "Café"
+    },
+    "Carajillo 43": {
+      "nombre": "Carajillo 43"
+    },
+    "Carajillo Baileys": {
+      "nombre": "Carajillo Baileys"
+    },
+    "Coca-Cola Regular": {
+      "nombre": "Coca-Cola Regular"
+    },
+    "Corona": {
+      "nombre": "Corona"
+    },
+    "Embotellada": {
+      "nombre": "Eau en bouteille"
+    },
+    "Horchata": {
+      "nombre": "Horchata"
+    },
+    "Jamaica": {
+      "nombre": "Eau d'hibiscus"
+    },
+    "Limonada": {
+      "nombre": "Limonade"
+    },
+    "Mezcal 400 Conejos": {
+      "nombre": "Mezcal 400 Conejos"
+    },
+    "Modelo Especial": {
+      "nombre": "Modelo Especial"
+    },
+    "Negra Modelo": {
+      "nombre": "Negra Modelo"
+    },
+    "Sidral Mundet": {
+      "nombre": "Sidral Mundet"
+    },
+    "Tamarindo": {
+      "nombre": "Eau de tamarin"
+    },
+    "Tequila": {
+      "nombre": "Tequila"
+    },
+    "Tinto de Verano": {
+      "nombre": "Vin rouge d'été"
+    },
+    "Victoria": {
+      "nombre": "Victoria"
+    },
+    "Vino blanco Chardonnay": {
+      "nombre": "Vin blanc Chardonnay"
+    },
+    "Vino tinto Cabernet": {
+      "nombre": "Vin rouge Cabernet"
+    },
+    "Vino tinto Malbec": {
+      "nombre": "Vin rouge Malbec"
+    },
+    "Vino tinto Merlot": {
+      "nombre": "Vin rouge Merlot"
     }
   },
   "variaciones": {
     "207": "À l'ail",
     "208": "Au mojo d'ail",
-    "209": "Pané"
+    "209": "Pané",
+    "246": "Naturelle",
+    "247": "Minérale",
+    "248": "Naturelle",
+    "249": "Minérale",
+    "250": "Naturel",
+    "251": "Americano",
+    "252": "Espresso",
+    "253": "Verre",
+    "254": "Bouteille",
+    "255": "Verre",
+    "256": "Bouteille",
+    "257": "Verre",
+    "258": "Bouteille",
+    "259": "Verre",
+    "260": "Bouteille",
+    "261": "Blanco",
+    "262": "Añejo",
+    "263": "Cristalino"
   }
 }
