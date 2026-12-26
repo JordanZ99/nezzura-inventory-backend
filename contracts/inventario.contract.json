@@ -17,6 +17,8 @@
         "imagen": { "type": "string", "description": "URL de la imagen principal (Cloudinary). Valor por defecto: 'No hay foto'" },
         "categoria": { "type": "array", "items": { "type": "string" }, "description": "Array de categorías asignadas al producto (subsección si pertenece a una)" },
         "categoria_raiz": { "type": "array", "items": { "type": "string" }, "description": "Categorías raíz del producto (mig 110): POS/Mesas ocultan subsecciones y agrupan con esta" },
+        "orden_categoria_raiz": { "type": ["integer", "null"], "description": "categorias.orden de la sección raíz para que POS/Mesas sigan el orden del menú público" },
+        "orden_subcategoria": { "type": ["integer", "null"], "description": "categorias.orden de la subsección asignada; 0 = producto directo de la raíz; null = sin orden (fallback alfabético)" },
         "codigo_interno": { "type": ["string", "null"] },
         "codigo_barras": { "type": ["string", "null"] },
         "ubicacion": { "type": ["string", "null"] },

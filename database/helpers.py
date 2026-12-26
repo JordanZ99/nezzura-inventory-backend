@@ -277,6 +277,37 @@ def _obtener_categorias_raiz_subquery(alias: str) -> str:
     ) AS categoria_raiz"""
 
 
+def _obtener_orden_categoria_raiz_subquery(alias: str) -> str:
+    """
+    `categorias.orden` de la sección raíz del producto (migración 110).
+    El POS/Mesas ordena sus pestañas y platillos con la misma secuencia que el
+    menú público (secciones → subsecciones → orden manual/alfabético).
+    """
+    return f"""(
+        SELECT MIN(raiz.orden)
+        FROM producto_categorias pc
+        JOIN categorias c ON pc.categoria_id = c.id
+        JOIN categorias raiz ON raiz.id = COALESCE(c.parent_id, c.id)
+        WHERE pc.producto_id = {alias}.id
+    ) AS orden_categoria_raiz"""
+
+
+def _obtener_orden_subcategoria_subquery(alias: str) -> str:
+    """
+    Orden de la subsección asignada dentro de su sección raíz. Los productos
+    directos de la raíz reciben 0 para salir antes que sus subsecciones, igual
+    que en el menú. NULL = subsección sin orden (fallback alfabético).
+    """
+    return f"""(
+        SELECT MIN(
+            CASE WHEN c.parent_id IS NULL THEN 0 ELSE c.orden END
+        )
+        FROM producto_categorias pc
+        JOIN categorias c ON pc.categoria_id = c.id
+        WHERE pc.producto_id = {alias}.id
+    ) AS orden_subcategoria"""
+
+
 def _resolver_producto_id(producto: str, tenant_id: str) -> int | None:
     """Resuelve el ID numérico de un producto por su nombre (o None)."""
     r = query(

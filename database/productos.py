@@ -18,6 +18,8 @@ from database.helpers import (
     _e,
     _obtener_categorias_subquery,
     _obtener_categorias_raiz_subquery,
+    _obtener_orden_categoria_raiz_subquery,
+    _obtener_orden_subcategoria_subquery,
     _sincronizar_categorias,
     ahora_negocio,
     _parsear_ts,
@@ -148,6 +150,8 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
 
     cat_subquery = _obtener_categorias_subquery("p")
     cat_raiz_subquery = _obtener_categorias_raiz_subquery("p")
+    orden_raiz_subquery = _obtener_orden_categoria_raiz_subquery("p")
+    orden_subcat_subquery = _obtener_orden_subcategoria_subquery("p")
     # Parte de `productos` (LEFT JOIN lotes) para que los SERVICIOS —que no
     # tienen lotes— también aparezcan con stock 0 y su precio de servicio.
     filas = query(f"""
@@ -170,6 +174,8 @@ def get_inventario_consolidado(tenant_id: str) -> list[dict]:
             p.orden_catalogo                                         AS orden_catalogo,
             {cat_subquery},
             {cat_raiz_subquery},
+            {orden_raiz_subquery},
+            {orden_subcat_subquery},
             COALESCE(SUM(l.Stock_Lote), 0)                           AS stock_total,
             p.orden_catalogo                                    AS orden_catalogo,
             COALESCE(MAX(CASE WHEN l.Stock_Lote > 0 THEN l.Precio_Venta END), MAX(l.Precio_Venta), p.precio_servicio, 0) AS precio_venta,
