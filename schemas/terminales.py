@@ -19,3 +19,15 @@ class ActualizarTerminal(BaseModel):
     comision_credito_pct: Optional[Dinero] = Field(None)
     comision_fija: Optional[Dinero] = Field(None)
     activo: Optional[bool] = None
+    # Terminal integrada que el POS usa sola para cobrar con tarjeta.
+    predeterminada: Optional[bool] = None
+
+
+class ConectarMercadoPago(BaseModel):
+    access_token: str = Field(..., min_length=10, description="Access Token de la cuenta de Mercado Pago")
+
+
+class VincularTerminal(BaseModel):
+    proveedor: str = Field("mercadopago", description="Proveedor de la terminal física")
+    proveedor_terminal_id: str = Field(..., min_length=1, description="ID de la terminal en Mercado Pago")
+    predeterminada: Optional[bool] = None

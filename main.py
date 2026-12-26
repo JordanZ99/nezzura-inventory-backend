@@ -18,7 +18,7 @@ from database.conexion import inicializar_db
 from database.entorno import ES_PRODUCCION
 from dependencies import get_tenant_id_supabase, ErrorAutorizacion
 from database.trafico import LimiteTraficoExcedido
-from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth, trafico, empleados, roles, auth_empleado
+from routers import inventario, ventas, gastos, gastos_programados, catalogo_gestion, publico, exportacion, terminales, turnos, stats, mesas, clientes, analitica, cobros, actividad, mcp_conexion, catalogo_publicado, sync, almacenamiento, planes_clientes, ordenes, oauth, trafico, empleados, roles, auth_empleado, pagos_terminal
 from muse.server import app_mcp, servidor
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -152,6 +152,8 @@ app.include_router(catalogo_gestion.router)
 app.include_router(publico.router)
 app.include_router(exportacion.router)
 app.include_router(terminales.router)
+app.include_router(pagos_terminal.router)
+app.include_router(pagos_terminal.webhook_router)
 app.include_router(turnos.router)
 app.include_router(stats.router)
 app.include_router(mesas.router)

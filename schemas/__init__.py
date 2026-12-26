@@ -43,7 +43,10 @@ from .catalogo import (
 from .terminales import (
     NuevaTerminal,
     ActualizarTerminal,
+    ConectarMercadoPago,
+    VincularTerminal,
 )
+from .pagos_terminal import PagoTerminalCrear
 from .turnos import (
     AbrirTurno,
     CerrarTurno,

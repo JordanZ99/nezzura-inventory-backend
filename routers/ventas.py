@@ -167,10 +167,18 @@ def cobrar_carrito(carrito: Carrito, tenant_id: str = Depends(requiere_permiso_t
             "metodo": carrito.pago.metodo,
             "propina": carrito.pago.propina,
             "pagos": (
-                [{"metodo": p.metodo, "monto": p.monto, "referencia": p.referencia} for p in carrito.pago.pagos]
+                [
+                    {
+                        "metodo": p.metodo, "monto": p.monto,
+                        "referencia": p.referencia, "terminal_id": p.terminal_id,
+                    }
+                    for p in carrito.pago.pagos
+                ]
                 if carrito.pago.pagos is not None else None
             ),
             "monto_recibido": carrito.pago.monto_recibido,
+            "terminal_id": carrito.pago.terminal_id,
+            "referencia": carrito.pago.referencia,
         }
 
     resultado = cobrar_carrito_atomico(

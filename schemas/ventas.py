@@ -26,6 +26,9 @@ class PagoItem(BaseModel):
     # actualizar_pago_orden y _procesar_pago); aquí se corta antes y sin NaN.
     monto     : Cantidad
     referencia: Optional[str] = None
+    # Terminal del catálogo usada (migración 034/111). Antes Pydantic la
+    # descartaba en silencio y la comisión del POS nunca se guardaba.
+    terminal_id: Optional[str] = None
 
 
 class PagoCarrito(BaseModel):
@@ -33,6 +36,8 @@ class PagoCarrito(BaseModel):
     propina       : Dinero = 0.0
     pagos         : Optional[list[PagoItem]] = None
     monto_recibido: Optional[Dinero] = None
+    terminal_id   : Optional[str] = None
+    referencia    : Optional[str] = None
 
 
 class Carrito(BaseModel):

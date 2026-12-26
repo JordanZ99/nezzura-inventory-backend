@@ -82,7 +82,10 @@
         "comision_debito_pct": { "type": "number", "minimum": 0, "description": "% de comisión sobre pagos con débito" },
         "comision_credito_pct": { "type": "number", "minimum": 0, "description": "% de comisión sobre pagos con crédito" },
         "comision_fija": { "type": "number", "minimum": 0, "description": "Cuota fija por transacción (en moneda local)" },
-        "activo": { "type": "boolean", "default": true }
+        "activo": { "type": "boolean", "default": true },
+        "proveedor": { "type": ["string", "null"], "enum": ["mercadopago", null], "description": "Proveedor de la terminal física conectada (migración 111). null = solo comisión manual" },
+        "proveedor_terminal_id": { "type": ["string", "null"], "description": "ID/serial de la terminal física en el proveedor (ej. NEWLAND_N950__SERIAL)" },
+        "predeterminada": { "type": "boolean", "default": false, "description": "Terminal integrada que el POS preselecciona al cobrar con tarjeta" }
       },
       "campos_escritura_POST": {
         "nombre": { "type": "string", "required": true, "minLength": 1 },
@@ -91,13 +94,48 @@
         "comision_credito_pct": { "type": "number", "minimum": 0, "default": 0 },
         "comision_fija": { "type": "number", "minimum": 0, "default": 0 }
       },
-      "campos_escritura_PUT": {
+      "campos_escritura_PATCH": {
         "nombre": { "type": ["string", "null"] },
         "banco": { "type": ["string", "null"] },
         "comision_debito_pct": { "type": ["number", "null"], "minimum": 0 },
         "comision_credito_pct": { "type": ["number", "null"], "minimum": 0 },
         "comision_fija": { "type": ["number", "null"], "minimum": 0 },
-        "activo": { "type": ["boolean", "null"] }
+        "activo": { "type": ["boolean", "null"] },
+        "predeterminada": { "type": ["boolean", "null"], "description": "Solo permitido si la terminal está conectada a un proveedor" }
+      },
+      "endpoints_integracion": {
+        "POST /terminales/mercadopago/conectar": "Body {access_token}: valida el token listando terminales, lo guarda CIFRADO por tenant y devuelve {terminales, webhook_url}.",
+        "GET /terminales/mercadopago/terminales": "Lista las terminales de la cuenta conectada usando el token guardado.",
+        "POST /terminales/{id}/vincular": "Body {proveedor:'mercadopago', proveedor_terminal_id, predeterminada?}: vincula la terminal del catálogo con la terminal física (debe estar en modo PDV).",
+        "DELETE /terminales/{id}/vincular": "Desconecta la terminal del proveedor; el registro sigue sirviendo para calcular comisión."
+      }
+    },
+
+    "PagoTerminal": {
+      "description": "Intención y estado de un cobro en terminal física (migración 111). La venta solo se registra cuando el proveedor aprueba; el snapshot del carrito permite finalizar aunque la pantalla se cierre. Tabla: pagos_terminal.",
+      "tabla_sql": "pagos_terminal",
+      "campos_lectura": {
+        "id": { "type": "string", "format": "uuid" },
+        "terminal_id": { "type": ["string", "null"], "format": "uuid" },
+        "mesa_id": { "type": ["string", "null"], "format": "uuid" },
+        "proveedor": { "type": "string", "enum": ["mercadopago"] },
+        "proveedor_order_id": { "type": ["string", "null"] },
+        "estado": { "type": "string", "enum": ["enviando", "pendiente", "aprobado", "registrado", "rechazado", "cancelado", "expirado", "cancelando", "revisar", "error", "reembolsado"] },
+        "estado_proveedor": { "type": ["string", "null"] },
+        "estado_detalle": { "type": ["string", "null"] },
+        "monto": { "type": "number" },
+        "mensaje": { "type": ["string", "null"] },
+        "orden_id": { "type": ["string", "null"], "format": "uuid" },
+        "creado_en": { "type": "string", "format": "date-time" },
+        "actualizado_en": { "type": "string", "format": "date-time" }
+      },
+      "endpoints": {
+        "POST /pagos-terminal/": "Body compatible con carrito (items, pago.metodo tarjeta_debito|tarjeta_credito, pago.terminal_id, pago.propina, mesa_id, cliente_id, ajuste_puntos). Sin pagos mixtos ni canje de puntos. Calcula el monto en servidor, guarda snapshot y crea la orden en Mercado Pago.",
+        "GET /pagos-terminal/{id}": "Estado del pago; si sigue en vuelo consulta la orden en Mercado Pago.",
+        "POST /pagos-terminal/{id}/finalizar": "Registra la venta del pago aprobado con cobrar_carrito(pago_terminal_id). Idempotente: devuelve el resultado guardado si ya se registró.",
+        "POST /pagos-terminal/{id}/cancelar": "Cancela en el proveedor solo si aún no está aprobado.",
+        "GET /pagos-terminal/pendientes": "Pagos recientes en vuelo o aprobados sin venta (recuperación).",
+        "POST /webhooks/mercadopago": "Público. Toma data.id (query o body), consulta la orden con el token del tenant y finaliza si está procesada. No confía en el cuerpo."
       }
     },
 

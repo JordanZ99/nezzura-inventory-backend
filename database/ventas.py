@@ -1995,6 +1995,7 @@ def cobrar_carrito(
     puntos_usados: int = 0,
     ajuste_puntos: int = 0,
     ajuste_concepto: str | None = None,
+    pago_terminal_id: str | None = None,
 ) -> dict:
     """
     Cobra un carrito completo de forma ATÓMICA (todo en una sola transacción).
@@ -2024,6 +2025,28 @@ def cobrar_carrito(
     """
     conn = get_conn()
     try:
+        # ── Pago en terminal integrada (migración 111) ──
+        # El candado FOR UPDATE serializa webhook y polling: solo UNA
+        # finalización registra la venta; la otra recibe el resultado guardado.
+        # Si el pago ya estaba registrado, se devuelve el resultado idempotente
+        # sin volver a tocar stock, puntos, mesa ni turno.
+        if pago_terminal_id:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT estado, orden_id, resultado FROM pagos_terminal "
+                    "WHERE id = %s::uuid AND tenant_id = %s FOR UPDATE",
+                    (pago_terminal_id, tenant_id),
+                )
+                pago_terminal = cur.fetchone()
+            if not pago_terminal:
+                raise ValueError("El pago en terminal no existe")
+            if pago_terminal["estado"] == "registrado":
+                resultado_previo = pago_terminal.get("resultado") or {}
+                conn.rollback()
+                return {**dict(resultado_previo), "ok": True, "idempotente": True}
+            if pago_terminal["estado"] != "aprobado" or pago_terminal.get("orden_id"):
+                raise ValueError("El pago en terminal aún no está aprobado")
+
         mesa_nombre = _bloquear_mesa(conn, mesa_id, tenant_id)
         ventas_a_guardar = _preparar_renglones_carrito(conn, items, tenant_id)
         if mesa_id and not ventas_a_guardar:
@@ -2083,11 +2106,7 @@ def cobrar_carrito(
 
         total = sum(v["total_venta"] for v in ventas_a_guardar)
 
-        # Commit AL FINAL: así nada puede fallar después del commit y provocar
-        # un falso error con la venta ya guardada (evita cobros duplicados).
-        conn.commit()
-
-        return {
+        resultado = {
             "ok": True,
             "ventas": len(ventas_a_guardar),
             "total_cobrado": total,
@@ -2106,6 +2125,30 @@ def cobrar_carrito(
             "puntos_canjeados": estado_puntos["puntos_canjeados"],
             "saldo_cliente": estado_puntos["saldo_final"] if cliente_id else None,
         }
+
+        # Marca el pago en terminal como registrado en la MISMA transacción que
+        # la venta: si algo falla, rollback y sigue pendiente de reintento.
+        if pago_terminal_id:
+            if not orden_id:
+                raise ValueError("No se generó una orden para el pago en terminal")
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE pagos_terminal SET estado = 'registrado', orden_id = %s, "
+                    "resultado = %s, mensaje = NULL, actualizado_en = NOW() "
+                    "WHERE id = %s::uuid AND tenant_id = %s",
+                    (
+                        orden_id,
+                        psycopg2.extras.Json(resultado),
+                        pago_terminal_id,
+                        tenant_id,
+                    ),
+                )
+
+        # Commit AL FINAL: así nada puede fallar después del commit y provocar
+        # un falso error con la venta ya guardada (evita cobros duplicados).
+        conn.commit()
+
+        return resultado
     except ValueError as e:
         # Error de REGLA DE NEGOCIO (ej. compuesto sin receta): se distingue de
         # los errores internos para que el router responda 422 y no 500.
