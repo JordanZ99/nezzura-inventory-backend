@@ -17,9 +17,10 @@
 # El slug se genera automáticamente al crear el registro (gen_random_uuid).
 # ==============================================================================
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from dependencies import requiere_permiso_tenant
 from database.catalogo import obtener_config, actualizar_config
+from database.catalogo_slugs import consultar_disponibilidad_slug
 from schemas.catalogo import ActualizarCatalogo
 
 router = APIRouter(prefix="/catalogo_gestion", tags=["Gestión de Catálogo"])
@@ -41,6 +42,15 @@ def obtener_config_catalogo(tenant_id: str = Depends(requiere_permiso_tenant("aj
     Si no existe, crea un registro con valores por defecto (slug auto-generado).
     """
     return obtener_config(tenant_id)
+
+
+@router.get("/slug/disponible")
+def disponibilidad_slug(
+    slug: str = Query(..., min_length=1, max_length=80),
+    tenant_id: str = Depends(requiere_permiso_tenant("ajustes")),
+):
+    """Normaliza y verifica disponibilidad del enlace público del catálogo."""
+    return consultar_disponibilidad_slug(tenant_id, slug)
 
 
 @router.put("")

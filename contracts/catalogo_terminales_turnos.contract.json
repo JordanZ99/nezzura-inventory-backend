@@ -7,7 +7,7 @@
   "entities": {
 
     "ConfigCatalogo": {
-      "description": "Configuración del catálogo público del tenant. Tabla: catalogo_config. Se autocrea al primer acceso.",
+      "description": "Configuración del catálogo público del tenant. Tabla: catalogo_config. Se autocrea al primer acceso; los catálogos nuevos reciben un slug derivado de tenants.empresa (migración 112), los existentes conservan su UUID. Endpoints extra: GET /catalogo_gestion/slug/disponible?slug=... verifica disponibilidad; los slugs anteriores siguen resolviendo vía catalogo_slugs_historicos en /public/catalogo/{slug}.",
       "tabla_sql": "catalogo_config",
       "campos_lectura": {
         "id": { "type": "string", "format": "uuid" },
@@ -42,6 +42,7 @@
         "logo": { "type": ["string", "null"], "description": "Logo del negocio (JOIN desde tabla tenants)" }
       },
       "campos_escritura_PATCH": {
+        "slug": { "type": ["string", "null"], "maxLength": 80, "description": "Enlace legible del catálogo (migración 112). Se normaliza (minúsculas, sin acentos, guiones); se valida disponibilidad y el slug anterior queda en catalogo_slugs_historicos como alias." },
         "activo": { "type": ["boolean", "null"] },
         "tema": { "type": ["string", "null"], "enum": ["default", "midnightBlack", "strawberry", "cozyYellow", null] },
         "template": { "type": ["string", "null"], "enum": ["grid-clasico", "grid-card", "menu", "menu-fotos", null] },

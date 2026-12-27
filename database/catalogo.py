@@ -13,7 +13,14 @@
 
 import json
 
+from psycopg2.errors import UniqueViolation
+
 from database.conexion import query, execute
+from database.catalogo_slugs import (
+    cambiar_slug,
+    generar_slug_inicial,
+    resolver_slug_publico,
+)
 from database.catalogo_traducciones import obtener_idiomas_publicos
 from database.helpers import _obtener_categorias_subquery
 # Reglas compartidas con el snapshot del Modo Local (database/catalogo_esquema.py).
@@ -48,11 +55,30 @@ _SELECT_CONFIG_GESTION = (
 def _asegurar_config(tenant_id: str) -> None:
     """
     Crea la fila de catalogo_config con los valores por defecto si aún no
-    existe. El slug lo genera la BD (gen_random_uuid).
+    existe. Los catálogos existentes conservan su slug (UUID); un catálogo
+    nuevo recibe un slug legible derivado de tenants.empresa (migración 112).
     """
     existe = query("SELECT id FROM catalogo_config WHERE tenant_id = %s", (tenant_id,))
-    if not existe:
-        execute("INSERT INTO catalogo_config (tenant_id) VALUES (%s)", (tenant_id,))
+    if existe:
+        return
+    # Reintenta con sufijo si otro tenant ganó el mismo slug en paralelo.
+    for _ in range(12):
+        slug = generar_slug_inicial(tenant_id)
+        try:
+            execute(
+                "INSERT INTO catalogo_config (tenant_id, slug) VALUES (%s, %s) "
+                "ON CONFLICT (tenant_id) DO NOTHING",
+                (tenant_id, slug),
+            )
+            return
+        except UniqueViolation:
+            continue
+    # Último recurso: deja que la BD genere el UUID histórico.
+    execute(
+        "INSERT INTO catalogo_config (tenant_id) VALUES (%s) "
+        "ON CONFLICT (tenant_id) DO NOTHING",
+        (tenant_id,),
+    )
 
 
 def obtener_config(tenant_id: str) -> dict:
@@ -249,7 +275,21 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         asignaciones.append("portada_logo_url = %s")
         valores.append(campos["portada_logo_url"])
 
+    # Slug legible editable (migración 112): cambiar_slug valida disponibilidad,
+    # guarda el anterior en el historial y actualiza la fila en su transacción.
+    slug_resultado = None
+    if campos.get("slug") is not None:
+        slug_resultado = cambiar_slug(tenant_id, str(campos["slug"]))
+        if not slug_resultado.get("ok"):
+            return slug_resultado
+
     if not asignaciones:
+        if slug_resultado is not None:
+            return {
+                "ok": True,
+                "slug": slug_resultado.get("slug"),
+                "mensaje": slug_resultado.get("mensaje", "Enlace del catálogo actualizado"),
+            }
         return {"ok": True, "mensaje": "Nada que actualizar"}
 
     asignaciones.append("updated_at = now()")
@@ -258,13 +298,16 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         f"UPDATE catalogo_config SET {', '.join(asignaciones)} WHERE tenant_id = %s",
         tuple(valores)
     )
-    return {"ok": True, "mensaje": "Configuración del catálogo actualizada"}
+    respuesta = {"ok": True, "mensaje": "Configuración del catálogo actualizada"}
+    if slug_resultado is not None:
+        respuesta["slug"] = slug_resultado.get("slug")
+    return respuesta
 
 
 def obtener_catalogo_publico(slug: str) -> dict:
     """
-    Catálogo público del tenant identificado por su slug (UUID v4 aleatorio
-    generado al activar el catálogo; no derivable del tenant_id).
+    Catálogo público del tenant identificado por su slug actual o histórico
+    (los slugs viejos guardados en catalogo_slugs_historicos siguen resolviendo).
 
     SEGURIDAD (misma que cuando vivía en routers/publico.py):
       - El tenant_id se resuelve por slug INTERNAMENTE y nunca se devuelve.
@@ -277,6 +320,12 @@ def obtener_catalogo_publico(slug: str) -> dict:
     Devuelve {"ok": False, "status": 404, "mensaje"} si el slug no existe o el
     catálogo no está activo.
     """
+    # 0. Resolver slug actual o histórico (links y QR antiguos siguen vivos).
+    resuelto = resolver_slug_publico(slug)
+    if not resuelto:
+        return {"ok": False, "status": 404, "mensaje": "Catálogo no encontrado o no activo"}
+    tenant_slug = resuelto["tenant_id"]
+
     # 1. Una sola query: obtiene config + tenant_id + logo al mismo tiempo.
     #    Solo retorna resultado si activo = true (catálogo habilitado).
     #    LEFT JOIN con tenants para obtener el logo personalizado del negocio.
@@ -291,8 +340,8 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       t.controlar_inventario "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
-        "WHERE cc.slug = %s AND cc.activo = true",
-        (slug,)
+        "WHERE cc.tenant_id = %s AND cc.activo = true",
+        (tenant_slug,)
     )
     if not config_rows:
         return {"ok": False, "status": 404, "mensaje": "Catálogo no encontrado o no activo"}

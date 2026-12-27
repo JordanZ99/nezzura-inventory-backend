@@ -26,6 +26,9 @@ class CanastaDestinoEnum(str, Enum):
 
 
 class ActualizarCatalogo(BaseModel):
+    # Slug legible editable (migración 112): el backend normaliza, valida
+    # formato/disponibilidad y guarda el anterior en el historial.
+    slug: Optional[str] = Field(None, max_length=80, description="Enlace público del catálogo (ej. 'santa-fe')")
     activo: Optional[bool] = None
     tema: Optional[str] = None
     template: Optional[TemplateEnum] = None

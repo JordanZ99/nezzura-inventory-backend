@@ -10,6 +10,7 @@
 from psycopg2.extras import Json
 
 from database.conexion import execute, query
+from database.catalogo_slugs import resolver_slug_publico
 
 # Idiomas cuya interfaz ya existe en el frontend (los diccionarios fijos).
 # El español es la base y no se sirve desde esta tabla.
@@ -45,14 +46,17 @@ def obtener_traduccion_publica(slug: str, idioma: str) -> dict:
     if idioma not in IDIOMAS_INTERFAZ:
         return {"ok": False, "status": 404, "mensaje": "Idioma no disponible"}
 
+    resuelto = resolver_slug_publico(slug)
+    if not resuelto:
+        return {"ok": False, "status": 404, "mensaje": "Traducción no disponible"}
     filas = query(
         "SELECT ct.contenido, ct.actualizado_en "
         "FROM catalogo_traducciones ct "
         "JOIN catalogo_config cc ON cc.tenant_id = ct.tenant_id "
-        "WHERE cc.slug = %s AND cc.activo = TRUE "
+        "WHERE ct.tenant_id = %s AND cc.activo = TRUE "
         "  AND ct.idioma = %s AND ct.activo = TRUE "
         "LIMIT 1",
-        (slug, idioma),
+        (resuelto["tenant_id"], idioma),
     )
     if not filas:
         return {"ok": False, "status": 404, "mensaje": "Traducción no disponible"}
