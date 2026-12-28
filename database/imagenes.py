@@ -175,11 +175,14 @@ def borrar_imagen_cloudinary(url: str | None, *, verificar_referencias: bool = T
     try:
         resultado = cloudinary.uploader.destroy(public_id)
         estado = (resultado or {}).get("result")
-        if estado == "ok":
+        # La API devuelve "not found" (con espacio) cuando el asset ya no
+        # existe; normalizamos para aceptar también "not_found".
+        estado_norm = str(estado or "").strip().lower().replace(" ", "_")
+        if estado_norm == "ok":
             liberar_url(url)
             return {"ok": True, "estado": "ok", "public_id": public_id,
                     "mensaje": "Imagen borrada de Cloudinary"}
-        if estado == "not_found":
+        if estado_norm == "not_found":
             # Ya no existe en Cloudinary: deja de costar y el ledger puede
             # liberar su peso aunque el asset se hubiera borrado por fuera.
             liberar_url(url)
