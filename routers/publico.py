@@ -18,6 +18,7 @@
 
 from fastapi import APIRouter, HTTPException, Response
 from database.catalogo import obtener_catalogo_publico as obtener_catalogo_publico_dominio
+from database.catalogo_og import generar_og_catalogo
 from database.catalogo_traducciones import obtener_traduccion_publica
 
 router = APIRouter(prefix="/public", tags=["Catálogo Público"])
@@ -56,6 +57,27 @@ def obtener_catalogo_publico(slug: str, response: Response):
             detail=resultado.get("mensaje", "Catálogo no encontrado o no activo"),
         )
     return resultado
+
+
+@router.get("/catalogo/{slug}/og.png")
+def obtener_og_catalogo(slug: str):
+    """Imagen preset para compartir el link (1200×630): color del tema del
+    catálogo + logo + nombre del negocio + "Catálogo"/"Menú". Pública y con
+    caché CDN; la URL incluye ?v=hash desde generateMetadata para invalidarla
+    cuando cambia la marca del negocio."""
+    resultado = generar_og_catalogo(slug)
+    if not resultado.get("ok"):
+        raise HTTPException(
+            status_code=resultado.get("status", 500),
+            detail=resultado.get("mensaje", "No se pudo generar la imagen del catálogo"),
+        )
+    return Response(
+        content=resultado["png"],
+        media_type="image/png",
+        headers={
+            "Cache-Control": "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800",
+        },
+    )
 
 
 @router.get("/catalogo/{slug}/traduccion/{idioma}")

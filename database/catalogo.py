@@ -370,7 +370,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
         "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, "
-        "       t.logo, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
+        "       t.logo, t.empresa, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
         "       t.controlar_inventario "
         "FROM catalogo_config cc "
         "LEFT JOIN tenants t ON cc.tenant_id = t.id "
@@ -644,6 +644,10 @@ def _config_publica(cfg: dict) -> dict:
         "anuncio_texto": cfg.get("anuncio_texto") or "",
         "relacion_imagen": cfg.get("relacion_imagen") or "1:1",
         "logo": cfg.get("logo") or "",
+        # Nombre del negocio para la imagen OG del link público (no es un dato
+        # sensible: ya se muestra en el negocio/catálogo). El título del catálogo
+        # (`titulo`) puede ser genérico ("Catálogo"/"Menú") o una frase editable.
+        "empresa": (cfg.get("empresa") or "").strip(),
         # Fondo del catálogo con imagen (migración 045): '' = usa el tema
         "fondo_url": cfg.get("fondo_url") or "",
         "fondo_modo": cfg.get("fondo_modo") if cfg.get("fondo_modo") in ("cover", "repeat") else "cover",
