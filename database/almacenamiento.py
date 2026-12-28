@@ -36,6 +36,15 @@ from database.conexion import get_conn, release_conn, query, execute
 GB = 1073741824  # 1 GB binario (como lo muestra el sistema operativo)
 CLOUDINARY_MARK = "res.cloudinary.com"
 
+# Columnas de catalogo_config que guardan una imagen de Cloudinary. Se
+# centraliza aquí para que las referencias, el borrado seguro y el gestor de
+# espacio cubran TODAS (antes faltaban fondo_url y portada_logo_url, así que
+# una imagen usada solo ahí se consideraba huérfana y se podía destruir).
+COLUMNAS_IMAGEN_CATALOGO = (
+    "banner_url", "banner_url_movil", "hero_url", "hero_url_movil",
+    "fondo_url", "portada_logo_url",
+)
+
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -307,9 +316,9 @@ def reservar(tenant_id: str, bytes_nuevos: int, url_a_reemplazar: str | None = N
             otros = int(fila["datos_bytes"] or 0) + int(fila["historial_bytes"] or 0)
             total_antes = usados + otros
 
-            # Crédito de reemplazo: el peso del asset que sale
+            # Crédito de reemplazo: el peso del asset que sale (solo para el
+            # chequeo del límite; el evento viejo no se libera hasta destroy).
             bytes_viejos = 0
-            evento_viejo_id = None
             url_vieja = (url_a_reemplazar or "").strip()
             if url_vieja:
                 cur.execute(
@@ -323,7 +332,6 @@ def reservar(tenant_id: str, bytes_nuevos: int, url_a_reemplazar: str | None = N
                 ev = cur.fetchone()
                 if ev:
                     bytes_viejos = int(ev["bytes"] or 0)
-                    evento_viejo_id = ev["id"]
 
             total_despues = total_antes + bytes_nuevos - bytes_viejos
             if total_despues > limite:
@@ -344,28 +352,18 @@ def reservar(tenant_id: str, bytes_nuevos: int, url_a_reemplazar: str | None = N
                     ),
                 }
 
-            # El contador de imágenes guarda solo la parte de imágenes
-            nuevo_uso = max(0, usados + bytes_nuevos - bytes_viejos)
+            # El contador de imágenes guarda solo la parte de imágenes. El
+            # asset viejo SIGUE contado hasta que Cloudinary confirme el
+            # destroy (liberar_url): así, si la subida o el borrado fallan,
+            # el ledger conserva el evento activo y el huérfano se puede
+            # detectar/reintentar. El crédito viejo solo se usa para validar
+            # si la operación neta cabe en el límite.
+            nuevo_uso = max(0, usados + bytes_nuevos)
             cur.execute(
                 "UPDATE tenant_storage SET bytes_usados = %s, actualizado_en = now() "
                 "WHERE tenant_id = %s",
                 (nuevo_uso, tenant_id),
             )
-            if bytes_viejos:
-                # El crédito se ejerce YA: el asset viejo quedará destruido
-                # tras la subida (el flujo que pidió el reemplazo lo borra);
-                # si el flujo muere a medias, la reconciliación corrige.
-                cur.execute(
-                    "UPDATE storage_eventos SET liberado = TRUE WHERE id = %s",
-                    (evento_viejo_id,),
-                )
-                cur.execute(
-                    "INSERT INTO storage_eventos "
-                    "(tenant_id, url, bytes, evento, liberado, detalle) "
-                    "VALUES (%s, %s, %s, 'delete', FALSE, %s)",
-                    (tenant_id, url_vieja, bytes_viejos,
-                     "Reemplazo: crédito ejercido en reservar()"),
-                )
             aviso = _cruce_umbral(total_antes, total_despues, limite)
         conn.commit()
         return {"ok": True, "aviso": aviso}
@@ -434,7 +432,8 @@ def liberar_url(url: str, tenant_id: str | None = None) -> dict:
                 # a un tenant; borrar_imagen_cloudinary llama sin tenant_id)
                 cur.execute(
                     "SELECT tenant_id FROM storage_eventos "
-                    "WHERE url = %s ORDER BY id DESC LIMIT 1",
+                    "WHERE url = %s AND evento = 'upload' AND NOT liberado "
+                    "ORDER BY id DESC LIMIT 1",
                     (url,),
                 )
                 fila = cur.fetchone()
@@ -525,39 +524,48 @@ def reconciliar(tenant_id: str | None = None) -> dict:
                 "SELECT COALESCE(SUM(CASE WHEN evento = 'upload' AND NOT liberado "
                 "                     THEN bytes ELSE 0 END), 0) "
                 "     + COALESCE(SUM(CASE WHEN evento = 'ajuste' "
-                "                     THEN bytes ELSE 0 END), 0) AS recomputado "
+                "                     THEN bytes ELSE 0 END), 0) AS recomputado, "
+                "       COALESCE(SUM(CASE WHEN evento = 'upload' AND NOT liberado "
+                "                     THEN bytes_reales ELSE 0 END), 0) AS reales "
                 "FROM storage_eventos WHERE tenant_id = %s",
                 (tid,),
             )
             recomputado = int(filas[0]["recomputado"] or 0)
+            reales_recomp = int(filas[0]["reales"] or 0)
             actuales = query(
-                "SELECT bytes_usados FROM tenant_storage WHERE tenant_id = %s",
+                "SELECT bytes_usados, bytes_reales FROM tenant_storage WHERE tenant_id = %s",
                 (tid,),
             )
             usados = int(actuales[0]["bytes_usados"]) if actuales else 0
-            if recomputado != usados:
+            reales_actual = int(actuales[0]["bytes_reales"]) if actuales else 0
+            if recomputado != usados or reales_recomp != reales_actual:
                 conn = get_conn()
                 try:
                     with conn.cursor() as cur:
                         cur.execute(
-                            "INSERT INTO tenant_storage (tenant_id, bytes_usados) "
-                            "VALUES (%s, %s) "
+                            "INSERT INTO tenant_storage (tenant_id, bytes_usados, bytes_reales) "
+                            "VALUES (%s, %s, %s) "
                             "ON CONFLICT (tenant_id) DO UPDATE SET "
                             "bytes_usados = EXCLUDED.bytes_usados, "
+                            "bytes_reales = EXCLUDED.bytes_reales, "
                             "actualizado_en = now()",
-                            (tid, recomputado),
+                            (tid, recomputado, reales_recomp),
                         )
                         cur.execute(
                             "INSERT INTO storage_eventos "
                             "(tenant_id, url, bytes, evento, liberado, detalle) "
                             "VALUES (%s, '', %s, 'reconciliacion', FALSE, %s)",
                             (tid, recomputado - usados,
-                             f"Drift {usados} → {recomputado}"),
+                             f"Drift usados {usados} → {recomputado}; "
+                             f"reales {reales_actual} → {reales_recomp}"),
                         )
                     conn.commit()
                 finally:
                     release_conn(conn)
-                corregidos.append({"tenant_id": tid, "antes": usados, "despues": recomputado})
+                corregidos.append({
+                    "tenant_id": tid, "antes": usados, "despues": recomputado,
+                    "reales_antes": reales_actual, "reales_despues": reales_recomp,
+                })
         except Exception as e:
             print(f"Error reconciliando {tid}: {e}")
     return {"ok": True, "revisados": len(targets), "corregidos": corregidos}
@@ -670,7 +678,8 @@ def listar_imagenes(tenant_id: str) -> dict:
         ):
             _agregar(fila["logo"], "Branding", "Logo del negocio", True)
         filas_cfg = query(
-            "SELECT banner_url, banner_url_movil, hero_url, hero_url_movil "
+            "SELECT banner_url, banner_url_movil, hero_url, hero_url_movil, "
+            "       fondo_url, portada_logo_url "
             "FROM catalogo_config WHERE tenant_id = %s",
             (tenant_id,),
         )
@@ -681,6 +690,8 @@ def listar_imagenes(tenant_id: str) -> dict:
                 ("banner_url_movil", "Banner móvil"),
                 ("hero_url", "Hero escritorio"),
                 ("hero_url_movil", "Hero móvil"),
+                ("fondo_url", "Imagen de fondo"),
+                ("portada_logo_url", "Logo de portada"),
             ):
                 _agregar(cfg.get(columna) or "", "Branding", etiqueta, True)
         # Catálogo publicado (Modo Local): URLs dentro del JSONB del snapshot.
@@ -700,6 +711,11 @@ def listar_imagenes(tenant_id: str) -> dict:
             for url_pub in urls_pub:
                 _agregar(url_pub, "Catálogo publicado",
                          fila.get("clave") or "snapshot", False)
+        # Subidas activas del ledger que ya no están en ninguna tabla (p. ej.
+        # un formulario cerrado sin guardar o un destroy que falló): se listan
+        # para que el tenant pueda liberarlas desde el gestor de espacio.
+        for url_ledger in pesos:
+            _agregar(url_ledger, "Sin uso", "Subida sin guardar o huérfana", True)
     except Exception as e:
         print(f"Error listando imágenes de {tenant_id}: {e}")
         return {"ok": False, "status": 500,
@@ -769,12 +785,13 @@ def urls_referenciadas(tenant_id: str | None = None) -> set[str]:
         (marcas, tenant_id) if tenant_id else (marcas,),
         ("url",),
     )
-    # ── Branding: 4 columnas en una fila
+    # ── Branding: todas las columnas de imagen de catalogo_config
     _colectar(
-        "SELECT banner_url AS c1, banner_url_movil AS c2, hero_url AS c3, hero_url_movil AS c4 "
+        "SELECT banner_url AS c1, banner_url_movil AS c2, hero_url AS c3, "
+        "       hero_url_movil AS c4, fondo_url AS c5, portada_logo_url AS c6 "
         "FROM catalogo_config" + (" WHERE tenant_id = %s" if tenant_id else ""),
         (tenant_id,) if tenant_id else (),
-        ("c1", "c2", "c3", "c4"),
+        ("c1", "c2", "c3", "c4", "c5", "c6"),
     )
     # ── Catálogo publicado (Modo Local): URLs dentro del JSONB
     for f in query(
@@ -791,6 +808,80 @@ def urls_referenciadas(tenant_id: str | None = None) -> set[str]:
             refs.add(url)
 
     return refs
+
+
+def url_en_catalogo_publicado(url: str, tenant_id: str | None = None) -> bool:
+    """True si la URL aparece dentro del JSONB de algún snapshot publicado.
+
+    Los snapshots del Modo Local se gestionan republicando desde la app: un
+    asset referenciado aquí no debe destruirse ni liberarse por el medidor.
+    Propaga errores de BD para que el llamador decida (ante la duda, proteger).
+    """
+    url = (url or "").strip()
+    if not url:
+        return False
+    sql = "SELECT data FROM catalogo_publicado"
+    params: tuple = ()
+    if tenant_id:
+        sql += " WHERE tenant_id = %s"
+        params = (tenant_id,)
+    for fila in query(sql, params):
+        data = fila.get("data")
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except (TypeError, ValueError):
+                data = None
+        if url in _urls_cloudinary_en_json(data):
+            return True
+    return False
+
+
+def url_referenciada(url: str, tenant_id: str | None = None) -> bool:
+    """True si la URL sigue referenciada en CUALQUIER tabla de negocio.
+
+    Sin tenant_id revisa todos los negocios (guardia del destroy: nunca se
+    destruye un asset que otra tabla o otro tenant siguen usando). Incluye
+    todas las columnas de imagen: productos, galería, variaciones, logo,
+    banners/hero/fondo/portada y el JSONB de catalogo_publicado.
+
+    Ante un error de BD devuelve True (ante la duda, no borrar).
+    """
+    url = (url or "").strip()
+    if not url or CLOUDINARY_MARK not in url:
+        return False
+    scoped = bool(tenant_id)
+    try:
+        filtro_tenant = " AND tenant_id = %s" if scoped else ""
+        filtro_id = " AND id = %s" if scoped else ""
+        # (SQL, cuántas veces aparece la URL en el WHERE de esa cláusula)
+        clausulas = [
+            ("SELECT 1 FROM productos WHERE Imagen = %s" + filtro_tenant, 1),
+            ("SELECT 1 FROM producto_imagenes WHERE url = %s" + filtro_tenant, 1),
+            ("SELECT 1 FROM producto_variaciones WHERE foto = %s" + filtro_tenant, 1),
+            ("SELECT 1 FROM tenants WHERE logo = %s" + filtro_id, 1),
+            (
+                "SELECT 1 FROM catalogo_config WHERE ("
+                "banner_url = %s OR banner_url_movil = %s OR hero_url = %s OR hero_url_movil = %s "
+                "OR fondo_url = %s OR portada_logo_url = %s"
+                ")" + filtro_tenant,
+                6,
+            ),
+        ]
+        params: list = []
+        sqls: list[str] = []
+        for sql, veces in clausulas:
+            sqls.append(sql)
+            params.extend([url] * veces)
+            if scoped:
+                params.append(tenant_id)
+        fila = query(" UNION ".join(sqls) + " LIMIT 1", tuple(params))
+        if fila:
+            return True
+        return url_en_catalogo_publicado(url, tenant_id)
+    except Exception as e:
+        print(f"Error comprobando si la URL sigue referenciada: {e}")
+        return True
 
 
 def detectar_huerfanos(tenant_id: str | None = None) -> list[dict]:

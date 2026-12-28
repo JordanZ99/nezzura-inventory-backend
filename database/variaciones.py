@@ -194,6 +194,16 @@ def actualizar_variacion(variacion_id: int, nombre: str, precio: float, tenant_i
     if not result:
         return {"ok": False, "mensaje": "Variación no encontrada"}
     v = result[0]
+    # Si la foto cambió (reemplazo o se quitó con foto=''), la anterior ya no
+    # está en la fila: se limpia en Cloudinary si ninguna otra tabla la usa.
+    if a and foto is not None:
+        foto_anterior = (a.get("foto") or "").strip()
+        foto_nueva = (v.get("foto") or "").strip()
+        if foto_anterior and foto_anterior != foto_nueva and "res.cloudinary.com" in foto_anterior:
+            try:
+                borrar_imagen_cloudinary(foto_anterior)
+            except Exception as e:
+                print(f"No se pudo limpiar la foto anterior de la variación: {e}")
     # Registro de actividad (062): diff de lo que cambió.
     try:
         if a:
@@ -281,11 +291,19 @@ def eliminar_variacion_verificada(variacion_id: int, confirmar: bool, tenant_id:
                 "mensaje": "Esta variación tiene stock. Puedes moverlo a otra variación o desvincularlo antes de eliminar, o eliminar de todos modos (su stock desaparecerá del inventario).",
             }
 
-    # Aquí sí se elimina: borrar la foto de Cloudinary y la variación
+    # Aquí sí se elimina. Primero se borra la fila (para que la URL deje de
+    # estar referenciada) y DESPUÉS se destruye su foto en Cloudinary; si se
+    # hiciera al revés, la guardia de referencias impediría borrar el asset.
+    foto = ""
     try:
         fila = query("SELECT foto FROM producto_variaciones WHERE id=%s AND tenant_id=%s", (variacion_id, tenant_id))
-        if fila and fila[0].get("foto"):
-            borrar_imagen_cloudinary(fila[0]["foto"])
+        foto = (fila[0].get("foto") or "").strip() if fila else ""
     except Exception as e:
-        print(f"Error borrando foto de variación en Cloudinary: {e}")
-    return eliminar_variacion(variacion_id, tenant_id)
+        print(f"Error leyendo foto de variación: {e}")
+    resultado = eliminar_variacion(variacion_id, tenant_id)
+    if resultado.get("ok") and foto:
+        try:
+            borrar_imagen_cloudinary(foto)
+        except Exception as e:
+            print(f"Error borrando foto de variación en Cloudinary: {e}")
+    return resultado

@@ -15,8 +15,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from dependencies import requiere_permiso_tenant, requiere_sesion_tenant
+from dependencies import (
+    requiere_permiso_tenant,
+    requiere_propietario_tenant,
+    requiere_sesion_tenant,
+)
 from database.almacenamiento import uso_actual, listar_imagenes
+from database.cloudinary_uso import obtener_uso_cloudinary
 from database.imagenes import liberar_urls
 
 router = APIRouter(prefix="/almacenamiento", tags=["Almacenamiento"])
@@ -32,6 +37,17 @@ def uso(tenant_id: str = Depends(requiere_sesion_tenant())):
             detail=resultado.get("mensaje", "No se pudo leer el medidor"),
         )
     return resultado
+
+
+@router.get("/cloudinary")
+def cloudinary_global(tenant_id: str = Depends(requiere_propietario_tenant())):
+    """
+    Consumo GLOBAL de la cuenta de Cloudinary (migración 113): almacenamiento,
+    tráfico/bandwidth, transformaciones y créditos. Es información de toda la
+    cuenta (todos los negocios), no de la cuota del tenant; solo la ve el
+    dueño/admin. El dato viene de una caché en BD y puede tener retraso.
+    """
+    return obtener_uso_cloudinary()
 
 
 @router.get("/imagenes")

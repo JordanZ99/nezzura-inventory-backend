@@ -127,13 +127,24 @@ def main() -> None:
             "AND evento = 'upload' ORDER BY id DESC LIMIT 1",
             (tid, url_falsa),
         )
-        assert_ok(ev and ev[0]["liberado"], "la foto vieja quedó marcada como liberada en el ledger")
+        assert_ok(ev and not ev[0]["liberado"],
+                  "la foto vieja SIGUE activa en el ledger hasta que Cloudinary confirme el destroy")
+        uso = query("SELECT bytes_usados FROM tenant_storage WHERE tenant_id = %s", (tid,))
+        assert_ok(uso and uso[0]["bytes_usados"] == LIMITE + MITAD,
+                  "durante el reemplazo la reserva suma el peso nuevo sin soltar el viejo")
+        # Simula el destroy confirmado de la foto vieja (liberar_url).
         r2 = liberar_url(url_falsa, tid)
-        assert_ok(r2.get("ok") and r2.get("bytes_liberados", 0) == 0,
-                  "liberar_url es idempotente (la foto ya estaba liberada)")
-        # Sin crédito (la foto ya está liberada): la misma subida se BLOQUEA
+        assert_ok(r2.get("ok") and r2.get("bytes_liberados", 0) == MITAD,
+                  "al destruirse de verdad, liberar_url descuenta la foto vieja")
+        uso = query("SELECT bytes_usados FROM tenant_storage WHERE tenant_id = %s", (tid,))
+        assert_ok(uso and uso[0]["bytes_usados"] == LIMITE,
+                  "tras el destroy confirmado el contador queda en el límite neto")
+        r_idem = liberar_url(url_falsa, tid)
+        assert_ok(r_idem.get("ok") and r_idem.get("bytes_liberados", 0) == 0,
+                  "liberar_url es idempotente")
+        # Sin crédito (la foto vieja ya no está activa): la misma subida se BLOQUEA
         r3 = reservar(tid, MITAD, url_a_reemplazar=url_falsa)
-        assert_ok(not r3.get("ok"), "la misma subida SIN crédito se bloquea (el crédito se consumió)")
+        assert_ok(not r3.get("ok"), "la misma subida SIN crédito se bloquea (el crédito ya no existe)")
 
         print("\n" + ("[OK] TEST COMPLETO: todas las aserciones pasaron"
                       if not fallos else f"[ERROR] {len(fallos)} aserciones FALLARON"))

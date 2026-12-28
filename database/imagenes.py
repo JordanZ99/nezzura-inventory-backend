@@ -15,7 +15,14 @@ from urllib.parse import unquote
 from psycopg2.extras import RealDictCursor
 
 from database.conexion import query, execute, get_conn, release_conn
-from database.almacenamiento import reservar, confirmar, liberar_url, liberar_reserva
+from database.almacenamiento import (
+    reservar,
+    confirmar,
+    liberar_url,
+    liberar_reserva,
+    url_referenciada,
+    url_en_catalogo_publicado,
+)
 
 
 class _ErrorGaleria(Exception):
@@ -132,35 +139,67 @@ def _extraer_public_id(url: str) -> str | None:
         return None
 
 
-def borrar_imagen_cloudinary(url: str | None) -> None:
+def borrar_imagen_cloudinary(url: str | None, *, verificar_referencias: bool = True) -> dict:
     """
-    Borra una imagen de Cloudinary por su URL (best-effort).
-    Si la URL no es de Cloudinary o el borrado falla, no lanza excepción:
-    el flujo principal de la app nunca debe romperse por limpieza de fotos.
+    PUNTO ÚNICO de destrucción de assets en Cloudinary. Best-effort: nunca
+    lanza; devuelve un dict para que el llamador sepa si el asset realmente
+    se borró:
+
+      {"ok": True,  "estado": "ok" | "not_found" | "no_aplica", ...}
+      {"ok": False, "estado": "en_uso" | "invalida" | "error" | <cloudinary>, ...}
+
+    Reglas:
+      - Antes de destruir verifica que la URL ya NO esté referenciada en
+        NINGUNA tabla de NINGÚN tenant (incluye fondo_url, portada_logo_url y
+        el JSONB de catalogo_publicado). Si sigue en uso no la toca: un asset
+        compartido no puede romper una foto del catálogo.
+      - La cuota del ledger SOLO se libera cuando Cloudinary confirma 'ok' o
+        'not_found' (si el destroy falla, el medidor conserva el peso y el
+        huérfano queda rastreado para reintentar en la limpieza).
+      - `verificar_referencias=False` existe solo para scripts de limpieza que
+        ya cruzaron todas las referencias por public_id; los flujos normales
+        siempre usan la guardia.
     """
     if not url or "res.cloudinary.com" not in url:
-        return
+        return {"ok": True, "estado": "no_aplica", "mensaje": "Nada que borrar"}
     public_id = _extraer_public_id(url)
     if not public_id:
-        return
+        return {"ok": False, "estado": "invalida", "mensaje": "No se pudo extraer el public_id de la URL"}
+    if verificar_referencias and url_referenciada(url):
+        return {
+            "ok": False,
+            "estado": "en_uso",
+            "public_id": public_id,
+            "mensaje": "La imagen sigue en uso; no se borró.",
+        }
     try:
         resultado = cloudinary.uploader.destroy(public_id)
         estado = (resultado or {}).get("result")
-        # 'ok' = borrada. Cualquier otro estado ('not_found', 'error', ...) se
-        # loguea: así dejamos de fallar en silencio y detectamos public_ids mal
-        # extraídos o fotos ya borradas (refs duplicadas). Nunca bloquea el flujo.
-        if estado and estado != "ok":
-            print(f"Cloudinary: destroy devolvió '{estado}' para {public_id} (url: {url})")
-        # Liberar cuota (migración 071): PUNTO ÚNICO de destrucción de assets.
-        # 'ok' = borrada; 'not_found' = ya no existe (deja de costar). Con
-        # cualquier otro estado el asset persiste y el medidor lo conserva:
-        # la reconciliación nocturna detecta esos huérfanos. El ledger conoce
-        # al dueño de la URL, por eso liberar_url va sin tenant_id. Best-effort:
-        # imágenes legadas sin seguimiento no-restan (liberar_url es no-op).
-        if estado in ("ok", "not_found"):
+        if estado == "ok":
             liberar_url(url)
+            return {"ok": True, "estado": "ok", "public_id": public_id,
+                    "mensaje": "Imagen borrada de Cloudinary"}
+        if estado == "not_found":
+            # Ya no existe en Cloudinary: deja de costar y el ledger puede
+            # liberar su peso aunque el asset se hubiera borrado por fuera.
+            liberar_url(url)
+            return {"ok": True, "estado": "not_found", "public_id": public_id,
+                    "mensaje": "La imagen ya no existía en Cloudinary"}
+        print(f"Cloudinary: destroy devolvió '{estado}' para {public_id} (url: {url})")
+        return {
+            "ok": False,
+            "estado": estado or "error",
+            "public_id": public_id,
+            "mensaje": f"Cloudinary devolvió '{estado or 'error'}' al borrar la imagen",
+        }
     except Exception as e:
         print(f"Error borrando imagen de Cloudinary ({public_id}): {e}")
+        return {
+            "ok": False,
+            "estado": "error",
+            "public_id": public_id,
+            "mensaje": f"Error borrando imagen de Cloudinary: {e}",
+        }
 
 
 def _url_en_galeria(url: str, tenant_id: str) -> bool:
@@ -188,9 +227,11 @@ def _url_reemplazo_para_subida(producto: str, tenant_id: str) -> str | None:
     Crédito de reemplazo (migración 071) para subidas por POST /inventario/foto:
     solo aplica cuando la foto vieja se destruirá GARANTIZADAMENTE tras la
     subida (el peso neto no crece):
-      - '_logo_*'    → el logo viejo (tenants.logo); el frontend lo borra vía
-                       /borrar_imagen justo después de subir el nuevo.
-      - '_banner_*'  → el banner/hero viejo correspondiente (catalogo_config).
+      - '_logo_*'         → el logo viejo (tenants.logo); el backend lo limpia
+                            al actualizar el perfil.
+      - '_banner_*'       → el banner/hero viejo correspondiente (catalogo_config).
+      - '_fondo_*'        → la imagen de fondo vieja (catalogo_config.fondo_url).
+      - '_portada_logo_*' → el logo de portada viejo (portada_logo_url).
       - foto principal de producto → SOLO si la foto actual NO vive también en
         la galería (si vive ahí, el reemplazo la conserva — swap — y el uso
         real crecería con la nueva: sin crédito).
@@ -201,10 +242,12 @@ def _url_reemplazo_para_subida(producto: str, tenant_id: str) -> str | None:
         if producto.startswith("_logo_"):
             filas = query("SELECT logo FROM tenants WHERE id = %s", (tenant_id,))
             vieja = ((filas[0].get("logo") or "") if filas else "").strip()
-        elif producto.startswith("_banner"):
-            # El orden importa: prefijos más específicos primero
+        elif (producto.startswith("_banner") or producto.startswith("_fondo_")
+              or producto.startswith("_portada_logo_")):
+            # El orden importa: prefijos más específicos primero.
             filas = query(
-                "SELECT banner_url, banner_url_movil, hero_url, hero_url_movil "
+                "SELECT banner_url, banner_url_movil, hero_url, hero_url_movil, "
+                "       fondo_url, portada_logo_url "
                 "FROM catalogo_config WHERE tenant_id = %s",
                 (tenant_id,),
             )
@@ -217,8 +260,12 @@ def _url_reemplazo_para_subida(producto: str, tenant_id: str) -> str | None:
                 vieja = (cfg.get("hero_url") or "").strip()
             elif producto.startswith("_banner_movil"):
                 vieja = (cfg.get("banner_url_movil") or "").strip()
-            else:
+            elif producto.startswith("_banner"):
                 vieja = (cfg.get("banner_url") or "").strip()
+            elif producto.startswith("_fondo_"):
+                vieja = (cfg.get("fondo_url") or "").strip()
+            else:
+                vieja = (cfg.get("portada_logo_url") or "").strip()
         else:
             vieja = (leer_imagen_actual_producto(producto, tenant_id) or "").strip()
             if vieja and vieja != "No hay foto" and _url_en_galeria(vieja, tenant_id):
@@ -264,41 +311,32 @@ def _subir_con_cupo(tenant_id: str, contents: bytes, *, carpeta: str,
         liberar_reserva(tenant_id, len(contents))
         return {"ok": False, "status": 500, "mensaje": f"Error subiendo a Cloudinary: {str(e)}"}
     url = resultado.get("secure_url")
-    confirmar(tenant_id, url, len(contents), resultado.get("bytes"), detalle)
+    registro = confirmar(tenant_id, url, len(contents), resultado.get("bytes"), detalle)
+    if registro.get("ok") is False:
+        # El asset se subió pero el ledger no pudo registrarlo: no se cobra la
+        # reserva y se destruye el recién subido para no dejar un huérfano sin
+        # ninguna forma de rastrearlo.
+        liberar_reserva(tenant_id, len(contents))
+        borrar_imagen_cloudinary(url, verificar_referencias=False)
+        return {"ok": False, "status": 500,
+                "mensaje": "No se pudo registrar la imagen en tu espacio. Inténtalo de nuevo."}
     respuesta = {"ok": True, "url": url, "resultado": resultado}
     if reserva.get("aviso"):
         respuesta["aviso"] = reserva["aviso"]
     return respuesta
 
 
-def _url_sigue_referenciada(url: str, tenant_id: str) -> bool:
+def _url_sigue_referenciada(url: str, tenant_id: str | None = None) -> bool:
     """
-    True si la URL todavía está referenciada en alguna tabla del tenant
-    (producto, galería, variación, logo o banner).
+    True si la URL todavía está referenciada en alguna tabla de CUALQUIER
+    tenant (producto, galería, variación, logo, banner/hero/fondo/portada o
+    catálogo publicado). Delega en la guardia global de almacenamiento para
+    que exista una sola definición de "URL en uso".
 
     Se consulta ANTES de destruir un asset en Cloudinary: nunca se borra una
-    imagen que sigue en uso. Esto evita la clase de bug donde una misma URL
-    compartida entre productos.imagen y producto_imagenes se destruía y
-    dejaba fotos rotas (negras) en el catálogo público.
-
-    Ante un error de BD devuelve True (ante la duda, no borrar).
+    imagen que sigue en uso. Ante un error de BD devuelve True.
     """
-    if not url or "res.cloudinary.com" not in url:
-        return False
-    try:
-        fila = query(
-            "SELECT 1 FROM productos WHERE Imagen=%s AND tenant_id=%s "
-            "UNION SELECT 1 FROM producto_imagenes WHERE url=%s AND tenant_id=%s "
-            "UNION SELECT 1 FROM producto_variaciones WHERE foto=%s AND tenant_id=%s "
-            "UNION SELECT 1 FROM tenants WHERE id=%s AND logo=%s "
-            "UNION SELECT 1 FROM catalogo_config WHERE tenant_id=%s AND (banner_url=%s OR banner_url_movil=%s) "
-            "LIMIT 1",
-            (url, tenant_id, url, tenant_id, url, tenant_id, tenant_id, url, tenant_id, url, url)
-        )
-        return bool(fila)
-    except Exception as e:
-        print(f"Error comprobando si la URL sigue referenciada: {e}")
-        return True
+    return url_referenciada(url)
 
 
 def _sincronizar_principal_galeria(producto_id: int, nueva_url: str, tenant_id: str) -> None:
@@ -459,10 +497,12 @@ def subir_foto(producto: str, contents: bytes, tenant_id: str) -> dict:
                            "antes de subirlas para evitar este error."
             }
 
-        # Los logos y banners se suben con nombres clave _logo_{id} / _banner_{id}:
-        # van a su propia carpeta para no ensuciar la de fotos de producto.
+        # Los logos, banners, fondos y logo de portada se suben con nombres
+        # clave _logo_/_banner_/_fondo_/_portada_logo_: van a su propia carpeta
+        # para no ensuciar la de fotos de producto.
         carpeta = "productos"
-        if producto.startswith("_logo_") or producto.startswith("_banner"):
+        if (producto.startswith("_logo_") or producto.startswith("_banner")
+                or producto.startswith("_fondo_") or producto.startswith("_portada_logo_")):
             carpeta = "branding"
 
         # Subida con cuota (migración 071): bloquea con 422 si el tenant cruzó
@@ -532,10 +572,15 @@ def subir_foto_variacion(variacion_id: int, contents: bytes, tenant_id: str) -> 
     if not subida.get("ok"):
         return subida
     url = subida["url"]
-    execute(
-        "UPDATE producto_variaciones SET foto=%s WHERE id=%s AND tenant_id=%s",
-        (url, variacion_id, tenant_id)
-    )
+    try:
+        execute(
+            "UPDATE producto_variaciones SET foto=%s WHERE id=%s AND tenant_id=%s",
+            (url, variacion_id, tenant_id)
+        )
+    except Exception as e:
+        # La nueva URL no quedó guardada: se destruye para no dejarla huérfana.
+        borrar_imagen_cloudinary(url)
+        return {"ok": False, "status": 500, "mensaje": f"Error guardando la foto de la variación: {e}"}
 
     if old and old != url:
         borrar_imagen_cloudinary(old)  # libera cuota vía ledger si el destroy sale bien
@@ -548,13 +593,17 @@ def subir_foto_variacion(variacion_id: int, contents: bytes, tenant_id: str) -> 
 
 def borrar_imagen_url(url: str, tenant_id: str) -> dict:
     """
-    Borra una imagen de Cloudinary tras ser reemplazada o eliminada por el
-    tenant (logo, banners de escritorio/móvil). Best-effort: si falla, no
-    rompe el flujo (la app ya no depende de la foto vieja).
+    Endpoint genérico POST /inventario/borrar_imagen: borra una imagen de
+    Cloudinary que pertenece al tenant y ya NO está referenciada en ninguna
+    tabla (típicamente una subida huérfana porque el guardado falló o el
+    formulario se cerró). Los reemplazos de banners/logo/variaciones ya los
+    limpia el backend en su propio flujo tras actualizar la BD.
 
-    Guardia de propiedad multitenant: solo borra si el public_id incluye el
-    prefijo del tenant (el logo/banner se suben con _logo_{id}/_banner_{id})
-    o si la URL está referenciada en las tablas del propio tenant.
+    Guardia de propiedad: el public_id debe llevar el prefijo del tenant
+    (_logo_{corto}_/_banner..._{corto}_) o la URL debe estar referenciada en
+    las tablas del propio tenant o rastreada en su ledger (subidas fallidas).
+
+    Nunca destruye un asset que siga en uso (guardia global de borrado).
     """
     url = (url or "").strip()
     if not url or "res.cloudinary.com" not in url:
@@ -562,23 +611,37 @@ def borrar_imagen_url(url: str, tenant_id: str) -> dict:
 
     public_id = _extraer_public_id(url) or ""
     corto = tenant_id[:8]
-    # El logo/banner se suben con public_id _logo_{id}/_banner_{id}_{hex} → prefijo _{corto}_
     pertenece = f"_{corto}_" in public_id
     if not pertenece:
         fila = query(
-            "SELECT 1 FROM productos WHERE Imagen=%s AND Tenant_ID=%s "
+            "SELECT 1 FROM productos WHERE Imagen=%s AND tenant_id=%s "
             "UNION SELECT 1 FROM producto_imagenes WHERE url=%s AND tenant_id=%s "
             "UNION SELECT 1 FROM producto_variaciones WHERE foto=%s AND tenant_id=%s "
             "UNION SELECT 1 FROM tenants WHERE id=%s AND logo=%s "
-            "UNION SELECT 1 FROM catalogo_config WHERE tenant_id=%s AND (banner_url=%s OR banner_url_movil=%s) "
+            "UNION SELECT 1 FROM catalogo_config WHERE tenant_id=%s AND "
+            "(banner_url=%s OR banner_url_movil=%s OR hero_url=%s OR hero_url_movil=%s "
+            "OR fondo_url=%s OR portada_logo_url=%s) "
+            "UNION SELECT 1 FROM storage_eventos WHERE url=%s AND tenant_id=%s "
             "LIMIT 1",
-            (url, tenant_id, url, tenant_id, url, tenant_id, tenant_id, url, tenant_id, url, url)
+            (url, tenant_id, url, tenant_id, url, tenant_id,
+             tenant_id, url, tenant_id, url, url, url, url, url, url,
+             url, tenant_id)
         )
         if not fila:
             return {"ok": False, "mensaje": "La imagen no pertenece a este tenant"}
 
-    borrar_imagen_cloudinary(url)
-    return {"ok": True, "mensaje": "Imagen borrada de Cloudinary"}
+    resultado = borrar_imagen_cloudinary(url)
+    if not resultado.get("ok"):
+        return {
+            "ok": False,
+            "mensaje": resultado.get("mensaje") or "No se pudo borrar la imagen de Cloudinary",
+            "estado": resultado.get("estado"),
+        }
+    return {
+        "ok": True,
+        "mensaje": resultado.get("mensaje") or "Imagen borrada de Cloudinary",
+        "estado": resultado.get("estado"),
+    }
 
 
 def listar_imagenes_producto(producto: str, tenant_id: str) -> list:
@@ -826,14 +889,17 @@ def subir_imagen_extra(producto: str, contents: bytes, orden_target, tenant_id: 
         conn.commit()
     except _ErrorGaleria as e:
         conn.rollback()
-        if descartar_url:
-            borrar_imagen_cloudinary(descartar_url)
         return {"ok": False, "status": e.status, "mensaje": e.mensaje}
     except Exception as e:
         conn.rollback()
+        # La fila no quedó guardada (rollback): la URL recién subida no debe
+        # quedar huérfana ni contando en la cuota.
+        descartar_url = url
         return {"ok": False, "status": 500, "mensaje": f"Error guardando la imagen: {str(e)}"}
     finally:
         release_conn(conn)
+        if descartar_url:
+            borrar_imagen_cloudinary(descartar_url)
 
     # 7. Borrar la imagen anterior de Cloudinary SOLO tras subir la nueva
     if reemplazo_url_anterior and reemplazo_url_anterior != url:
@@ -868,16 +934,14 @@ def eliminar_imagen_extra(imagen_id: int, tenant_id: str) -> dict:
     orden_eliminada = img["orden"]
     producto_id = img["producto_id"]
 
-    # 3. Borrar de Cloudinary
-    borrar_imagen_cloudinary(url)
-
-    # 4. Borrar de la base de datos
+    # 3. Borrar de la base de datos PRIMERO (si el destroy fuera antes y la
+    #    BD fallara, el asset quedaría destruido con la fila aún apuntándolo).
     execute(
         "DELETE FROM producto_imagenes WHERE id = %s AND tenant_id = %s",
         (imagen_id, tenant_id)
     )
 
-    # 5. Si era la principal (orden 1), promover la siguiente y reordenar
+    # 4. Si era la principal (orden 1), promover la siguiente y reordenar
     if orden_eliminada == 1:
         # Buscar la siguiente imagen disponible (menor orden)
         siguiente = query(
@@ -918,6 +982,11 @@ def eliminar_imagen_extra(imagen_id: int, tenant_id: str) -> dict:
                 "UPDATE producto_imagenes SET orden = %s WHERE id = %s",
                 (nuevo_orden, p["id"])
             )
+
+    # 5. Destruir el asset SOLO tras actualizar la BD. La guardia global
+    #    impide borrar la URL si otra fila/tabla (p. ej. el logo o el catálogo
+    #    publicado) la sigue usando.
+    borrar_imagen_cloudinary(url)
 
     return {"ok": True, "id": imagen_id}
 
@@ -1072,17 +1141,19 @@ def liberar_urls(urls: list, tenant_id: str) -> dict:
       1. Guardia de propiedad: debe estar referenciada en las tablas del
          tenant O rastreada en su ledger (permite liberar huérfanos que el
          tenant subió y nunca guardó).
-      2. Limpia TODAS las referencias del tenant (producto principal, galería,
-         variación, logo, banners/hero).
-      3. Destruye el asset en Cloudinary vía borrar_imagen_cloudinary → la
-         liberación de cuota ocurre sola en el ledger.
-      4. Compacta la galería de los productos afectados.
-    NO toca catalogo_publicado (esas fotos se gestionan republicando desde el
-    Modo Local): liberarlas aquí rompería el catálogo publicado.
+      2. No toca URLs usadas por un catálogo publicado (snapshot del Modo
+         Local): esas fotos se gestionan republicando, no liberando aquí.
+      3. Limpia TODAS las referencias del tenant (producto principal, galería,
+         variación, logo, banners/hero/fondo/portada).
+      4. Destruye el asset en Cloudinary vía borrar_imagen_cloudinary → la
+         liberación de cuota ocurre sola en el ledger, y SOLO si Cloudinary
+         confirma 'ok'/'not_found'. Si falla, la URL queda reportada como
+         error (y su evento del ledger sigue activo para que la limpieza la
+         reintente).
+      5. Compacta la galería de los productos afectados.
     """
     resultados = []
     liberadas = 0
-    bytes_liberados = 0
     vistas = set()
     for url_raw in urls or []:
         url = (url_raw or "").strip()
@@ -1098,11 +1169,14 @@ def liberar_urls(urls: list, tenant_id: str) -> dict:
                 "UNION SELECT 1 FROM producto_variaciones WHERE foto = %s AND tenant_id = %s "
                 "UNION SELECT 1 FROM tenants WHERE id = %s AND logo = %s "
                 "UNION SELECT 1 FROM catalogo_config WHERE tenant_id = %s AND "
-                "(banner_url = %s OR banner_url_movil = %s OR hero_url = %s OR hero_url_movil = %s) "
+                "(banner_url = %s OR banner_url_movil = %s OR hero_url = %s OR hero_url_movil = %s "
+                "OR fondo_url = %s OR portada_logo_url = %s) "
                 "UNION SELECT 1 FROM storage_eventos WHERE url = %s AND tenant_id = %s "
                 "LIMIT 1",
                 (url, tenant_id, url, tenant_id, url, tenant_id,
-                 tenant_id, url, tenant_id, url, url, url, url, url, tenant_id),
+                 tenant_id, url, tenant_id,
+                 url, url, url, url, url, url,
+                 url, tenant_id),
             )
         except Exception as e:
             resultados.append({"url": url, "ok": False, "mensaje": f"Error validando propiedad: {e}"})
@@ -1110,6 +1184,21 @@ def liberar_urls(urls: list, tenant_id: str) -> dict:
         if not ref:
             resultados.append({"url": url, "ok": False,
                                "mensaje": "La imagen no pertenece a este tenant"})
+            continue
+
+        # Proteger el catálogo publicado: aunque la imagen también esté en el
+        # gestor, no se destruye mientras un snapshot publicado la use.
+        try:
+            en_snapshot = url_en_catalogo_publicado(url)
+        except Exception as e:
+            resultados.append({"url": url, "ok": False,
+                               "mensaje": f"No se pudo verificar el catálogo publicado: {e}"})
+            continue
+        if en_snapshot:
+            resultados.append({
+                "url": url, "ok": False,
+                "mensaje": "La imagen está en uso por tu catálogo publicado. Republica tu catálogo y vuelve a intentarlo.",
+            })
             continue
 
         # Productos cuya galería perderá la fila (para compactar después)
@@ -1150,15 +1239,23 @@ def liberar_urls(urls: list, tenant_id: str) -> dict:
                 "banner_url       = CASE WHEN banner_url       = %s THEN '' ELSE banner_url END, "
                 "banner_url_movil = CASE WHEN banner_url_movil = %s THEN '' ELSE banner_url_movil END, "
                 "hero_url         = CASE WHEN hero_url         = %s THEN '' ELSE hero_url END, "
-                "hero_url_movil   = CASE WHEN hero_url_movil   = %s THEN '' ELSE hero_url_movil END "
+                "hero_url_movil   = CASE WHEN hero_url_movil   = %s THEN '' ELSE hero_url_movil END, "
+                "fondo_url        = CASE WHEN fondo_url        = %s THEN '' ELSE fondo_url END, "
+                "portada_logo_url = CASE WHEN portada_logo_url = %s THEN '' ELSE portada_logo_url END "
                 "WHERE tenant_id = %s",
-                (url, url, url, url, tenant_id),
+                (url, url, url, url, url, url, tenant_id),
             )
         except Exception as e:
-            print(f"Error limpiando banners: {e}")
+            print(f"Error limpiando imágenes de marca del catálogo: {e}")
 
-        # 3. Destruir el asset (la cuota se libera sola en el ledger)
-        borrar_imagen_cloudinary(url)
+        # 3. Destruir el asset (la cuota se libera SOLO si Cloudinary confirma)
+        res = borrar_imagen_cloudinary(url)
+        if not res.get("ok"):
+            resultados.append({
+                "url": url, "ok": False,
+                "mensaje": res.get("mensaje") or "No se pudo borrar la imagen de Cloudinary",
+            })
+            continue
         liberadas += 1
         resultados.append({"url": url, "ok": True})
 

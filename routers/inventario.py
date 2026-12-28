@@ -219,8 +219,16 @@ def restockear(data: Restock, tenant_id: str = Depends(requiere_permiso_tenant("
 
 
 @router.post("/foto/{producto}")
-async def subir_foto(producto: str, foto: UploadFile = File(...), tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
+async def subir_foto(
+    producto: str,
+    foto: UploadFile = File(...),
+    tenant_id: str = Depends(requiere_alguno_tenant("inventario", "ajustes")),
+):
     """Sube la foto de un producto a Cloudinary y devuelve la URL segura.
+
+    Acepta `inventario` o `ajustes`: este mismo endpoint sube las fotos de
+    producto y las imágenes de marca (logo, banners, fondo, portada) que se
+    editan desde Personalización (permiso `ajustes`).
 
     Con cuota de almacenamiento (migración 071): si el tenant cruzó el límite
     de su plan devuelve 422 con el mensaje para el usuario. `aviso` (cuando
@@ -236,11 +244,16 @@ async def subir_foto(producto: str, foto: UploadFile = File(...), tenant_id: str
 
 
 @router.post("/borrar_imagen")
-def borrar_imagen(data: BorrarImagen, tenant_id: str = Depends(requiere_permiso_tenant("inventario"))):
+def borrar_imagen(
+    data: BorrarImagen,
+    tenant_id: str = Depends(requiere_alguno_tenant("inventario", "ajustes")),
+):
     """
-    Borra una imagen de Cloudinary tras ser reemplazada o eliminada por el
-    tenant (logo, banners de escritorio/móvil). Best-effort: si falla, no
-    rompe el flujo (la app ya no depende de la foto vieja).
+    Borra una imagen de Cloudinary que pertenece al tenant y ya no está en
+    uso (subidas huérfanas). Acepta `inventario` o `ajustes`: este endpoint
+    también limpia imágenes de marca editadas desde Personalización, y antes
+    exigir `inventario` hacía fallar el borrado a roles con solo `ajustes`.
+    Nunca destruye una URL aún referenciada.
     """
     return borrar_imagen_url(data.url, tenant_id)
 

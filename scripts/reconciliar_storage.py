@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from database.almacenamiento import actualizar_estimaciones, procesar_avisos, reconciliar  # noqa: E402
+from database.cloudinary_uso import sincronizar_uso_cloudinary  # noqa: E402
 from database.notificaciones import enviar_email, smtp_configurado  # noqa: E402
 
 MB = 1024 * 1024
@@ -81,6 +82,22 @@ def main() -> None:
     # se cachean en tenant_storage para que /uso siga siendo una lectura barata
     estimaciones = actualizar_estimaciones()
     print(f"Estimaciones datos/historial refrescadas: {estimaciones.get('actualizados')} tenants.")
+
+    # Snapshot global de Cloudinary (migración 113): alimenta la tarjeta del
+    # dueño en /almacenamiento. Es account-level; no afecta la cuota por tenant.
+    uso_cld = sincronizar_uso_cloudinary()
+    if uso_cld.get("ok"):
+        d = uso_cld.get("datos") or {}
+        print(
+            "Cloudinary (cuenta global): "
+            f"storage {int(d.get('storage_bytes') or 0) / MB:.1f} MB · "
+            f"bandwidth {int(d.get('bandwidth_bytes') or 0) / MB:.1f} MB · "
+            f"transformaciones {int(d.get('transformations') or 0)} · "
+            f"créditos {d.get('credits_usados')}/{d.get('credits_limite')}"
+        )
+    else:
+        print(f"Cloudinary (cuenta global): no se pudo sincronizar "
+              f"({uso_cld.get('mensaje') or 'error desconocido'}).")
 
     avisos = procesar_avisos()
     print(f"Avisos nuevos: {len(avisos)}.")

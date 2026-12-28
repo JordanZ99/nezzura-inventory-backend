@@ -245,22 +245,13 @@ def reparar_producto(prod, galerias, planes, aplicar=False, solo_reporte=False):
 # ── Huérfanos en Cloudinary (solo lectura) ────────────────────────────────────
 
 def _urls_referenciadas_en_bd() -> set:
-    """URLs de Cloudinary referenciadas en cualquier tabla de la BD."""
-    referenciadas = set()
-    for fila in query("SELECT Imagen as url FROM productos WHERE Imagen LIKE '%res.cloudinary.com%'"):
-        referenciadas.add(fila["url"])
-    for fila in query("SELECT url FROM producto_imagenes WHERE url LIKE '%res.cloudinary.com%'"):
-        referenciadas.add(fila["url"])
-    for fila in query("SELECT foto as url FROM producto_variaciones WHERE foto LIKE '%res.cloudinary.com%'"):
-        referenciadas.add(fila["url"])
-    for fila in query("SELECT logo as url FROM tenants WHERE logo LIKE '%res.cloudinary.com%'"):
-        referenciadas.add(fila["url"])
-    for fila in query(
-        "SELECT banner_url as url FROM catalogo_config WHERE banner_url LIKE '%res.cloudinary.com%' "
-        "UNION SELECT banner_url_movil FROM catalogo_config WHERE banner_url_movil LIKE '%res.cloudinary.com%'"
-    ):
-        referenciadas.add(fila["url"])
-    return referenciadas
+    """URLs de Cloudinary referenciadas en cualquier tabla de la BD.
+
+    Reutiliza la definición central (almacenamiento.urls_referenciadas) para
+    incluir también fondo_url, portada_logo_url y el JSONB de catalogo_publicado.
+    """
+    from database.almacenamiento import urls_referenciadas
+    return urls_referenciadas(None)
 
 
 def _configurar_cloudinary() -> bool:

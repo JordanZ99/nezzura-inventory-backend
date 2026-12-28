@@ -16,6 +16,7 @@ import json
 from psycopg2.errors import UniqueViolation
 
 from database.conexion import query, execute
+from database.almacenamiento import COLUMNAS_IMAGEN_CATALOGO
 from database.catalogo_slugs import (
     cambiar_slug,
     generar_slug_inicial,
@@ -102,8 +103,25 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
 
     Valida los valores contra las listas permitidas: devuelve
     {"ok": False, "status": 422, "mensaje"} si son inválidos.
+
+    Si cambia una columna de imagen (banner/hero/fondo/portada_logo), captura
+    la URL anterior ANTES del UPDATE y, tras guardar, pide limpiar el asset
+    viejo en Cloudinary. La guardia global de borrado solo lo destruye si ya
+    ninguna otra columna/tabla lo sigue usando.
     """
     _asegurar_config(tenant_id)
+
+    columnas_imagen_a_tocar = [
+        c for c in COLUMNAS_IMAGEN_CATALOGO if campos.get(c) is not None
+    ]
+    imagenes_previas: dict = {}
+    if columnas_imagen_a_tocar:
+        fila_previa = query(
+            f"SELECT {', '.join(COLUMNAS_IMAGEN_CATALOGO)} "
+            "FROM catalogo_config WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+        imagenes_previas = fila_previa[0] if fila_previa else {}
 
     asignaciones = []
     valores = []
@@ -298,6 +316,22 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         f"UPDATE catalogo_config SET {', '.join(asignaciones)} WHERE tenant_id = %s",
         tuple(valores)
     )
+
+    # Limpieza centralizada de imágenes reemplazadas/quitadas del catálogo.
+    # Se hace DESPUÉS de guardar para que la URL vieja ya no esté referenciada
+    # en esta columna; si otra columna/tabla la usa, borrar_imagen_cloudinary
+    # la conserva.
+    if columnas_imagen_a_tocar:
+        try:
+            from database.imagenes import borrar_imagen_cloudinary
+            for columna in columnas_imagen_a_tocar:
+                anterior = (imagenes_previas.get(columna) or "").strip()
+                nueva = (campos.get(columna) or "").strip()
+                if anterior and anterior != nueva and "res.cloudinary.com" in anterior:
+                    borrar_imagen_cloudinary(anterior)
+        except Exception as e:
+            print(f"No se pudo limpiar una imagen anterior del catálogo: {e}")
+
     respuesta = {"ok": True, "mensaje": "Configuración del catálogo actualizada"}
     if slug_resultado is not None:
         respuesta["slug"] = slug_resultado.get("slug")

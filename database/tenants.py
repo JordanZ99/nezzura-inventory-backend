@@ -281,8 +281,23 @@ def actualizar_config_perfil(campos: dict, tenant_id: str) -> dict:
         if len(logo) > _MAX_LOGO:
             return {"ok": False, "status": 422,
                     "mensaje": "La URL del logo es demasiado larga"}
+        # El logo anterior se captura ANTES de actualizar: tras guardar se pide
+        # su limpieza en Cloudinary (la guardia global lo conserva si otra
+        # columna, como portada_logo_url, aún lo referencia).
+        logo_anterior = ""
+        try:
+            filas_logo = query("SELECT logo FROM tenants WHERE id = %s", (tenant_id,))
+            logo_anterior = ((filas_logo[0].get("logo") or "") if filas_logo else "").strip()
+        except Exception as e:
+            print(f"No se pudo leer el logo anterior: {e}")
         execute("UPDATE tenants SET logo = %s WHERE id = %s", (logo, tenant_id))
         respuesta["logo"] = logo
+        if logo_anterior and logo_anterior != logo and "res.cloudinary.com" in logo_anterior:
+            try:
+                from database.imagenes import borrar_imagen_cloudinary
+                borrar_imagen_cloudinary(logo_anterior)
+            except Exception as e:
+                print(f"No se pudo limpiar el logo anterior en Cloudinary: {e}")
 
     for campo in _CAMPOS_CONTACTO:
         if campos.get(campo) is not None:
