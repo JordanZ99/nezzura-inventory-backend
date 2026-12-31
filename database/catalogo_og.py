@@ -33,7 +33,7 @@ _TEMAS = {
     "default": "#3a7dbf",
     "midnightSlate": "#1f2321",
     "strawberry": "#f33376",
-    "cozyYellow": "#eb7456",
+    "cozyYellow": "#FEED90",
     "botanical": "#24a85b",
     "cottonCandy": "#f472b6",
     "blackGrill": "#1b1b1b",
