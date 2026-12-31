@@ -38,6 +38,7 @@ _TEMAS = {
     "cottonCandy": "#f472b6",
     "blackGrill": "#1b1b1b",
     "dorado-ladrillo": "#0a0908",
+    "coffe-brown": "#784d3b",
 }
 _TEMAS_LEGADO = {"midnightBlack": "midnightSlate"}
 
