@@ -30,6 +30,7 @@ from database.helpers import _obtener_categorias_subquery
 from database.catalogo_reglas import (
     CANASTA_DESTINOS,
     FUENTES_CATALOGO,
+    RELACIONES_IMAGEN,
     _validar_color_texto,
     _validar_editorial_guia,
     _validar_hero_layout,
@@ -218,8 +219,11 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         asignaciones.append("fondo_color = %s")
         valores.append(campos["fondo_color"])
     if campos.get("relacion_imagen") is not None:
+        relacion = str(campos["relacion_imagen"]).strip()
+        if relacion not in RELACIONES_IMAGEN:
+            return {"ok": False, "status": 422, "mensaje": "Relación de imágenes no reconocida"}
         asignaciones.append("relacion_imagen = %s")
-        valores.append(campos["relacion_imagen"])
+        valores.append(relacion)
     # Modo Hero de la portada (migración 047)
     if campos.get("hero_url") is not None:
         err = _validar_url_cloudinary(campos["hero_url"], "hero_url")

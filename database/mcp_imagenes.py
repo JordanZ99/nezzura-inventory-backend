@@ -40,7 +40,7 @@ import io
 import re
 
 from database.actividad import registrar_actividad
-from database.catalogo_reglas import _validar_editorial_guia
+from database.catalogo_reglas import RELACIONES_IMAGEN, _validar_editorial_guia
 from database.conexion import query
 from database.imagenes import (
     asignar_foto_principal,
@@ -409,7 +409,7 @@ def config_catalogo(tenant_id: str) -> dict:
 
     cfg = filas[0]
     relacion = str(cfg.get("relacion_imagen") or "1:1").strip() or "1:1"
-    if relacion not in ("1:1", "4:5"):
+    if relacion not in RELACIONES_IMAGEN:
         relacion = "1:1"
     return {
         "ok": True,
@@ -417,7 +417,11 @@ def config_catalogo(tenant_id: str) -> dict:
         "tema": str(cfg.get("tema") or ""),
         "fondo_color": str(cfg.get("fondo_color") or "").strip(),
         "relacion_imagen": relacion,
-        "orientacion": "vertical (retrato)" if relacion == "4:5" else "cuadrada",
+        "orientacion": (
+            "vertical (retrato)" if relacion == "4:5"
+            else "horizontal (paisaje)" if relacion == "4:3"
+            else "cuadrada"
+        ),
         "template": str(cfg.get("template") or "grid-clasico"),
         "mostrar_precios": bool(cfg.get("mostrar_precios")),
         "mostrar_stock": bool(cfg.get("mostrar_stock")),
@@ -481,8 +485,8 @@ def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
             out[k] = int(v)
         elif k == "relacion_imagen":
             r = str(v or "").strip()
-            if r not in ("1:1", "4:5"):
-                return None, "relacion_imagen debe ser '1:1' o '4:5'."
+            if r not in RELACIONES_IMAGEN:
+                return None, "relacion_imagen debe ser '1:1', '4:5' o '4:3'."
             out[k] = r
         elif k == "canasta_destino":
             d = str(v or "").strip()

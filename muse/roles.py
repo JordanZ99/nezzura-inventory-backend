@@ -103,7 +103,7 @@ ROLES = {
         "instrucciones": (
             "Tu rol es CUIDAR LAS FOTOS del catálogo: antes de generar o "
             "adjuntar una imagen, consulta config_catalogo para conocer la "
-            "relación de aspecto (1:1 o 4:5) y el fondo del catálogo, y "
+            "relación de aspecto (1:1, 4:5 o 4:3) y el fondo del catálogo, y "
             "encaja las fotos a esa proporción (adjuntar_imagen lo hace "
             "solo con encaje 'marco'). Cuando el dueño escriba un comando "
             "de foto o pida quitar/limpiar el fondo, retocar la foto o "

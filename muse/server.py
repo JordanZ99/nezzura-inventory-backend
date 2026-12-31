@@ -1959,7 +1959,7 @@ def proponer_catalogo(cambios: dict) -> dict:
     cambia nada. Campos: template ('menu' = carta/menú, 'grid-clasico',
     'grid-card', 'menu-fotos', 'editorial'), titulo, subtitulo, tema, mostrar_precios, mostrar_stock,
     mostrar_categorias, agrupar_por_categoria, columnas_movil (1|2),
-    ocultar_agotados, relacion_imagen ('1:1'|'4:5'), activo (publicar),
+    ocultar_agotados, relacion_imagen ('1:1'|'4:5'|'4:3'), activo (publicar),
     canasta_activada, canasta_destino ('whatsapp'|'instagram'),
     canasta_mensaje. Aplica con confirmar_catalogo."""
     permiso = _requiere_permiso("proponer_catalogo")
@@ -2041,7 +2041,7 @@ def adjuntar_imagen(
 @_tool(SOLO_LECTURA)
 def config_catalogo() -> dict:
     """Configuración del catálogo/carta (roles Diseñador o Inventario):
-    relación de aspecto de las fotos ('1:1' o '4:5'), color de fondo, tema,
+    relación de aspecto de las fotos ('1:1', '4:5' o '4:3'), color de fondo, tema,
     título, template ('menu' = carta), visibilidad de precios/stock/categorías,
     agrupación y canasta. CONSÚLTALA ANTES de generar o adjuntar imágenes: usa
     esa misma proporción y combina con el fondo/tema. Para cambiarla usa

@@ -41,6 +41,10 @@ FUENTES_CATALOGO = (
 # CanastaDestinoEnum de schemas/catalogo.py.
 CANASTA_DESTINOS = ("whatsapp", "instagram")
 
+# Relaciones globales de las fotos de producto (migración 116): mismo valor
+# que usa catalogo_config.relacion_imagen y el frontend.
+RELACIONES_IMAGEN = ("1:1", "4:5", "4:3")
+
 
 def _validar_url_cloudinary(valor: str, campo: str) -> str | None:
     """Acepta vacío o una URL https de res.cloudinary.com.
