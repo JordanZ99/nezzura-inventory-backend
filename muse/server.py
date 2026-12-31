@@ -1957,7 +1957,7 @@ def proponer_catalogo(cambios: dict) -> dict:
     """PRIMER paso para cambiar la CONFIGURACIÓN DEL CATÁLOGO/CARTA (roles
     Diseñador o Inventario): valida y guarda un borrador con el diff; NO
     cambia nada. Campos: template ('menu' = carta/menú, 'grid-clasico',
-    'grid-card'), titulo, subtitulo, tema, mostrar_precios, mostrar_stock,
+    'grid-card', 'menu-fotos', 'editorial'), titulo, subtitulo, tema, mostrar_precios, mostrar_stock,
     mostrar_categorias, agrupar_por_categoria, columnas_movil (1|2),
     ocultar_agotados, relacion_imagen ('1:1'|'4:5'), activo (publicar),
     canasta_activada, canasta_destino ('whatsapp'|'instagram'),
