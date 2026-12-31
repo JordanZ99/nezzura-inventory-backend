@@ -40,6 +40,7 @@ import io
 import re
 
 from database.actividad import registrar_actividad
+from database.catalogo_reglas import _validar_editorial_guia
 from database.conexion import query
 from database.imagenes import (
     asignar_foto_principal,
@@ -368,7 +369,10 @@ def config_catalogo(tenant_id: str) -> dict:
             "COALESCE(canasta_destino, 'whatsapp') AS canasta_destino, "
             "COALESCE(canasta_mensaje, '') AS canasta_mensaje, "
             "COALESCE(seccion_destacada, '') AS seccion_destacada, "
-            "COALESCE(mensaje_cierre, '') AS mensaje_cierre "
+            "COALESCE(mensaje_cierre, '') AS mensaje_cierre, "
+            "COALESCE(frase_hero, '') AS frase_hero, "
+            "COALESCE(editorial_titulo_catalogo, '') AS editorial_titulo_catalogo, "
+            "COALESCE(editorial_guia, '{}'::jsonb) AS editorial_guia "
             "FROM catalogo_config WHERE tenant_id = %s LIMIT 1",
             (tenant_id,),
         )
@@ -397,6 +401,9 @@ def config_catalogo(tenant_id: str) -> dict:
             "canasta_mensaje": "",
             "seccion_destacada": "",
             "mensaje_cierre": "",
+            "frase_hero": "",
+            "editorial_titulo_catalogo": "",
+            "editorial_guia": {},
             "nota": "El negocio no configuró su catálogo todavía: usa fotos 1:1 (cuadradas).",
         }
 
@@ -424,6 +431,9 @@ def config_catalogo(tenant_id: str) -> dict:
         "canasta_mensaje": str(cfg.get("canasta_mensaje") or ""),
         "seccion_destacada": str(cfg.get("seccion_destacada") or ""),
         "mensaje_cierre": str(cfg.get("mensaje_cierre") or ""),
+        "frase_hero": str(cfg.get("frase_hero") or ""),
+        "editorial_titulo_catalogo": str(cfg.get("editorial_titulo_catalogo") or ""),
+        "editorial_guia": cfg.get("editorial_guia") if isinstance(cfg.get("editorial_guia"), dict) else {},
         "nota": (
             "Genera o elige las fotos en esta proporción; adjuntar_imagen con "
             "encaje 'marco' ya rellena el borde hasta ella automáticamente."
@@ -438,6 +448,7 @@ _CAMPOS_CATALOGO = (
     "mostrar_categorias", "agrupar_por_categoria", "columnas_movil",
     "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
     "canasta_destino", "canasta_mensaje", "seccion_destacada", "mensaje_cierre",
+    "frase_hero", "editorial_titulo_catalogo", "editorial_guia",
 )
 _TEMPLATES = ("grid-clasico", "grid-card", "menu", "menu-fotos", "editorial")
 _BOOLS_CATALOGO = (
@@ -498,6 +509,21 @@ def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
             if len(s) > 160:
                 return None, "mensaje_cierre no puede pasar de 160 caracteres."
             out[k] = s
+        elif k == "frase_hero":
+            s = str(v if v is not None else "").strip()
+            if len(s) > 100:
+                return None, "frase_hero no puede pasar de 100 caracteres."
+            out[k] = s
+        elif k == "editorial_titulo_catalogo":
+            s = str(v if v is not None else "").strip()
+            if len(s) > 60:
+                return None, "editorial_titulo_catalogo no puede pasar de 60 caracteres."
+            out[k] = s
+        elif k == "editorial_guia":
+            err = _validar_editorial_guia(v if v is not None else {})
+            if err:
+                return None, err
+            out[k] = v if v is not None else {}
     return out, None
 
 

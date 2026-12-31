@@ -81,3 +81,7 @@ class ActualizarCatalogo(BaseModel):
     mensaje_cierre: Optional[str] = Field(None, max_length=160)
     # Logo transparente de la portada editorial (migración 102): vacío = logo normal.
     portada_logo_url: Optional[str] = None
+    # Plantilla Editorial flexible (migración 115).
+    frase_hero: Optional[str] = Field(None, max_length=100)
+    editorial_titulo_catalogo: Optional[str] = Field(None, max_length=60)
+    editorial_guia: Optional[dict] = None

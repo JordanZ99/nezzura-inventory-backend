@@ -169,3 +169,45 @@ def _validar_hero_layout(layout) -> str | None:
             if eid is not None:
                 vistos.add(eid)
     return None
+
+
+def _validar_editorial_guia(guia) -> str | None:
+    """Valida el test de recomendación de la plantilla Editorial (migración 115).
+
+    Forma: { mostrar, nav, titulo, etiqueta, resultados: [..], opciones: [{nombre, resultado, descripcion}] }.
+    Devuelve el mensaje de error, o None si es válido.
+    """
+    if not isinstance(guia, dict):
+        return "editorial_guia debe ser un objeto"
+    permitidas = {"mostrar", "nav", "titulo", "etiqueta", "resultados", "opciones"}
+    if not set(guia.keys()).issubset(permitidas):
+        return "editorial_guia contiene claves no permitidas"
+    if "mostrar" in guia and not isinstance(guia["mostrar"], bool):
+        return "editorial_guia.mostrar debe ser booleano"
+    for campo, maximo in (("nav", 40), ("titulo", 80), ("etiqueta", 60)):
+        if campo in guia:
+            valor = guia[campo]
+            if not isinstance(valor, str) or len(valor.strip()) > maximo:
+                return f"editorial_guia.{campo} debe ser texto de hasta {maximo} caracteres"
+    if "resultados" in guia:
+        resultados = guia["resultados"]
+        if not isinstance(resultados, list) or len(resultados) > 8:
+            return "editorial_guia.resultados debe ser una lista de hasta 8 elementos"
+        for r in resultados:
+            if not isinstance(r, str) or not r.strip() or len(r.strip()) > 30:
+                return "cada resultado debe ser texto no vacío de hasta 30 caracteres"
+    if "opciones" in guia:
+        opciones = guia["opciones"]
+        if not isinstance(opciones, list) or len(opciones) > 12:
+            return "editorial_guia.opciones debe ser una lista de hasta 12 opciones"
+        claves_opcion = {"nombre", "resultado", "descripcion"}
+        for op in opciones:
+            if not isinstance(op, dict) or not set(op.keys()).issubset(claves_opcion):
+                return "cada opción del test contiene campos no permitidos"
+            for campo, maximo in (("nombre", 80), ("resultado", 40), ("descripcion", 300)):
+                valor = op.get(campo, "")
+                if not isinstance(valor, str) or len(valor.strip()) > maximo:
+                    return f"opción.{campo} debe ser texto de hasta {maximo} caracteres"
+            if not str(op.get("nombre") or "").strip():
+                return "cada opción del test necesita un nombre"
+    return None

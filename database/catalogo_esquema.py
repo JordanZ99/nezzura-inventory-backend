@@ -32,6 +32,7 @@ from database.catalogo_reglas import (
     CANASTA_DESTINOS,
     FUENTES_CATALOGO,
     RE_HEX_COLOR,
+    _validar_editorial_guia,
     _validar_hero_layout,
     _validar_url_cloudinary,
 )
@@ -65,6 +66,9 @@ _CONFIG_TEXTO = {
     "seccion_destacada": 120,
     # Mensaje de cierre del menú (mig 101): vacío = no se muestra
     "mensaje_cierre": 160,
+    # Plantilla Editorial flexible (mig 115)
+    "frase_hero": 100,
+    "editorial_titulo_catalogo": 60,
 }
 _CONFIG_BOOL = {
     "mostrar_precios",
@@ -100,7 +104,7 @@ _CONFIG_ENUM = {
     "fondo_modo": ("cover", "repeat"),
     "canasta_destino": CANASTA_DESTINOS,
 }
-_CONFIG_ESPECIAL = {"relacion_imagen", "hero_layout"}
+_CONFIG_ESPECIAL = {"relacion_imagen", "hero_layout", "editorial_guia"}
 
 CAMPOS_CONFIG = frozenset(
     set(_CONFIG_TEXTO)
@@ -430,6 +434,13 @@ def _limpiar_config(data: dict, rev: _Revision) -> dict:
             rev.descartar("hero_layout", error)
         else:
             limpio["hero_layout"] = data["hero_layout"]
+
+    if "editorial_guia" in data:
+        error = _validar_editorial_guia(data["editorial_guia"])
+        if error:
+            rev.descartar("editorial_guia", error)
+        else:
+            limpio["editorial_guia"] = data["editorial_guia"]
 
     if "contacto" in data:
         contacto = _limpiar_contacto(data["contacto"], rev)

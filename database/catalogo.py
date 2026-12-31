@@ -31,6 +31,7 @@ from database.catalogo_reglas import (
     CANASTA_DESTINOS,
     FUENTES_CATALOGO,
     _validar_color_texto,
+    _validar_editorial_guia,
     _validar_hero_layout,
     _validar_url_cloudinary,
 )
@@ -43,7 +44,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -292,6 +293,24 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             return {"ok": False, "status": 422, "mensaje": err}
         asignaciones.append("portada_logo_url = %s")
         valores.append(campos["portada_logo_url"])
+    if campos.get("frase_hero") is not None:
+        frase = str(campos["frase_hero"]).strip()
+        if len(frase) > 100:
+            return {"ok": False, "status": 422, "mensaje": "La frase de portada no puede pasar de 100 caracteres"}
+        asignaciones.append("frase_hero = %s")
+        valores.append(frase)
+    if campos.get("editorial_titulo_catalogo") is not None:
+        titulo_catalogo = str(campos["editorial_titulo_catalogo"]).strip()
+        if len(titulo_catalogo) > 60:
+            return {"ok": False, "status": 422, "mensaje": "El título de la sección no puede pasar de 60 caracteres"}
+        asignaciones.append("editorial_titulo_catalogo = %s")
+        valores.append(titulo_catalogo)
+    if campos.get("editorial_guia") is not None:
+        err = _validar_editorial_guia(campos["editorial_guia"])
+        if err:
+            return {"ok": False, "status": 422, "mensaje": err}
+        asignaciones.append("editorial_guia = %s::jsonb")
+        valores.append(json.dumps(campos["editorial_guia"]))
 
     # Slug legible editable (migración 112): cambiar_slug valida disponibilidad,
     # guarda el anterior en el historial y actualiza la fila en su transacción.
@@ -369,7 +388,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, "
         "       t.logo, t.empresa, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
         "       t.controlar_inventario "
         "FROM catalogo_config cc "
@@ -673,6 +692,9 @@ def _config_publica(cfg: dict) -> dict:
         "mensaje_cierre": cfg.get("mensaje_cierre") or "",
         # Logo transparente de la portada editorial (mig 102); '' = logo normal
         "portada_logo_url": cfg.get("portada_logo_url") or "",
+        "frase_hero": cfg.get("frase_hero") or "",
+        "editorial_titulo_catalogo": cfg.get("editorial_titulo_catalogo") or "",
+        "editorial_guia": cfg.get("editorial_guia") if isinstance(cfg.get("editorial_guia"), dict) else {},
     }
 
 
