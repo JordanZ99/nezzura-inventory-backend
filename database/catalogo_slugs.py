@@ -25,9 +25,10 @@ from database.conexion import get_conn, release_conn, query
 MAX_SLUG = 60
 MIN_SLUG = 3
 # Rutas que no pueden usarse como slug porque ya existen bajo /catalogo/ o
-# podrían confundirse con endpoints internos.
+# podrían confundirse con endpoints internos. "demo" es la ruta estática del
+# catálogo público de demostración (/catalogo/demo).
 SLUGS_RESERVADOS = {
-    "impresion", "api", "public", "catalogo", "admin", "www", "app",
+    "demo", "api", "public", "catalogo", "admin", "www", "app",
     "login", "logout", "sitemap", "robots",
 }
 _PATRON_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
