@@ -595,6 +595,13 @@ def obtener_catalogo_publico(slug: str) -> dict:
     )
     categorias_padre = {fila["hija"]: fila["padre"] for fila in filas_padre}
 
+    # 4-quater. Ranking de más vendidos (solo ordinal, para destacar en el
+    # hero de plantillas como Editorial). Solo aplica a productos visibles.
+    ranking_ventas = _ranking_ventas_publico(tenant_id)
+    for p in productos:
+        if p["producto"] in ranking_ventas:
+            p["ranking_ventas"] = ranking_ventas[p["producto"]]
+
     # 5. Contacto y config pública: helpers compartidos con el snapshot del
     #    Modo Local (database/catalogo_publicado.py).
     return {
@@ -627,6 +634,38 @@ def _contacto_publico(cfg: dict) -> dict:
         "sitio_web": (cfg.get("sitio_web") or "").strip(),
         "maps": (cfg.get("maps") or "").strip(),
     }
+
+
+def _ranking_ventas_publico(tenant_id: str) -> dict[str, int]:
+    """Ranking ordinal de productos por unidades vendidas activas.
+
+    Solo se expone la posición (1 = más vendido) para que las plantillas puedan
+    destacar productos populares sin revelar unidades vendidas. Las ventas
+    anuladas/inactivas se excluyen y los empates se ordenan por nombre.
+    """
+    if not tenant_id:
+        return {}
+    try:
+        filas = query(
+            "SELECT producto, SUM(cantidad) AS vendidos "
+            "FROM ventas "
+            "WHERE tenant_id = %s AND estado != 'Inactivo' "
+            "GROUP BY producto "
+            "HAVING SUM(cantidad) > 0 "
+            "ORDER BY vendidos DESC, producto ASC",
+            (tenant_id,),
+        )
+    except Exception as e:
+        # El catálogo público no debe fallar si la tabla de ventas no existe
+        # todavía o el agregado falla; simplemente cae al orden normal.
+        print(f"[CATALOGO] ranking de ventas no disponible: {type(e).__name__}: {e}")
+        return {}
+    ranking: dict[str, int] = {}
+    for i, fila in enumerate(filas, start=1):
+        nombre = str(fila.get("producto") or "")
+        if nombre and nombre not in ranking:
+            ranking[nombre] = i
+    return ranking
 
 
 def _config_publica(cfg: dict) -> dict:
@@ -753,6 +792,11 @@ def _catalogo_desde_snapshot(cfg: dict, snapshot: list) -> dict:
     for k, v in extra.items():
         if k in config:
             config[k] = v
+
+    ranking_ventas = _ranking_ventas_publico(str(cfg.get("tenant_id") or ""))
+    for p in productos:
+        if p.get("producto") in ranking_ventas:
+            p["ranking_ventas"] = ranking_ventas[p["producto"]]
 
     return {
         "config": config,
