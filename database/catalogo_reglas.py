@@ -33,7 +33,7 @@ def _validar_color_texto(valor, campo: str) -> str | None:
 # Claves de fuente display del catálogo (migración 044). Coinciden con
 # frontend/src/lib/catalogo-fuentes.ts — claves nuevas = actualizar ambos lados.
 FUENTES_CATALOGO = (
-    "serif", "sistema", "playfair", "cormorant", "poppins", "quicksand",
+    "serif", "sistema", "playfair", "fraunces", "cormorant", "poppins", "quicksand",
     "oswald", "baloo2", "cinzel", "jost",
 )
 
