@@ -36,11 +36,16 @@ _TEMAS = {
     "cozyYellow": "#FEED90",
     "botanical": "#24a85b",
     "cottonCandy": "#f472b6",
-    "blackGrill": "#1b1b1b",
-    "dorado-ladrillo": "#0a0908",
+    "golden-grill": "#0a0908",
     "coffe-brown": "#170e0a",
 }
-_TEMAS_LEGADO = {"midnightBlack": "midnightSlate"}
+# Temas renombrados/retirados que pueden seguir en filas viejas: se resuelven
+# al nombre y color vigentes para no perder el fondo en la imagen OG.
+_TEMAS_LEGADO = {
+    "midnightBlack": "midnightSlate",
+    "blackGrill": "golden-grill",
+    "dorado-ladrillo": "golden-grill",
+}
 
 
 def _hex_a_rgb(color: str) -> tuple[int, int, int]:

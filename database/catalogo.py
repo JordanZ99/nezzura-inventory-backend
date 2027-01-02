@@ -30,6 +30,7 @@ from database.helpers import _obtener_categorias_subquery
 from database.catalogo_reglas import (
     CANASTA_DESTINOS,
     FUENTES_CATALOGO,
+    RE_PERSONALIZADO_ID,
     RELACIONES_IMAGEN,
     _validar_color_texto,
     _validar_editorial_guia,
@@ -46,7 +47,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, cc.personalizado_id, cc.carta_fotos, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -337,6 +338,19 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             return {"ok": False, "status": 422, "mensaje": err}
         asignaciones.append("editorial_sobre = %s::jsonb")
         valores.append(json.dumps(campos["editorial_sobre"]))
+    if campos.get("personalizado_id") is not None:
+        # Diseño a medida de la plantilla personalizada (migración 118):
+        # clave corta; '' = quitar el diseño. Se valida también aquí porque
+        # el valor entra por PATCH y por el MCP.
+        diseno = str(campos["personalizado_id"]).strip()
+        if diseno != "" and not RE_PERSONALIZADO_ID.match(diseno):
+            return {"ok": False, "status": 422, "mensaje": "El diseño personalizado no es válido"}
+        asignaciones.append("personalizado_id = %s")
+        valores.append(diseno)
+    if campos.get("carta_fotos") is not None:
+        # Miniaturas en plantillas tipo carta (migración 118).
+        asignaciones.append("carta_fotos = %s")
+        valores.append(bool(campos["carta_fotos"]))
 
     # Slug legible editable (migración 112): cambiar_slug valida disponibilidad,
     # guarda el anterior en el historial y actualiza la fila en su transacción.
@@ -435,7 +449,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, cc.personalizado_id, cc.carta_fotos, "
         "       t.logo, t.empresa, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
         "       t.controlar_inventario "
         "FROM catalogo_config cc "
@@ -782,6 +796,10 @@ def _config_publica(cfg: dict) -> dict:
         "editorial_titulo_catalogo": cfg.get("editorial_titulo_catalogo") or "",
         "editorial_guia": cfg.get("editorial_guia") if isinstance(cfg.get("editorial_guia"), dict) else {},
         "editorial_sobre": cfg.get("editorial_sobre") if isinstance(cfg.get("editorial_sobre"), dict) else {},
+        # Diseño a medida (migración 118): '' = plantilla estándar.
+        "personalizado_id": cfg.get("personalizado_id") or "",
+        # Miniaturas en plantillas tipo carta (migración 118).
+        "carta_fotos": bool(cfg.get("carta_fotos")),
     }
 
 

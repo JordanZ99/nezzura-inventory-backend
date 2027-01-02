@@ -70,6 +70,8 @@ _CONFIG_TEXTO = {
     # Plantilla Editorial flexible (mig 115)
     "frase_hero": 100,
     "editorial_titulo_catalogo": 60,
+    # Diseño a medida de la plantilla personalizada (mig 118): '' = ninguno
+    "personalizado_id": 64,
 }
 _CONFIG_BOOL = {
     "mostrar_precios",
@@ -82,6 +84,8 @@ _CONFIG_BOOL = {
     "banner_mostrar_logo",
     "banner_mostrar_redes",
     "canasta_activada",
+    # Miniaturas en plantillas tipo carta (mig 118)
+    "carta_fotos",
 }
 _CONFIG_BOOL_NULO = {"agrupar_por_categoria"}  # null = default del render
 _CONFIG_CLAVE = {"tema": 32, "template": 32, "hero_estilo": 32}

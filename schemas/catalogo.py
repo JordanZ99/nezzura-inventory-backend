@@ -9,6 +9,10 @@ class TemplateEnum(str, Enum):
     menu         = "menu"
     menu_fotos   = "menu-fotos"
     editorial    = "editorial"
+    carta        = "carta"
+    vitrina      = "vitrina"
+    bazar        = "bazar"
+    personalizado = "personalizado"
 
 
 class ModoFondoEnum(str, Enum):
@@ -87,3 +91,9 @@ class ActualizarCatalogo(BaseModel):
     editorial_guia: Optional[dict] = None
     # Sección "Sobre el negocio" de la plantilla Editorial (migración 117).
     editorial_sobre: Optional[dict] = None
+    # Diseño a medida cuando template='personalizado' (migración 118):
+    # clave corta (ej. 'santa-fe'); vacío = ninguno. Se valida en database/.
+    personalizado_id: Optional[str] = Field(None, max_length=64)
+    # Miniaturas en las plantillas tipo carta (migración 118): Carta y
+    # personalizados que digitalizan una carta impresa con fotos.
+    carta_fotos: Optional[bool] = None

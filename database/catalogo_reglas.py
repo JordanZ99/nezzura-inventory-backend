@@ -19,6 +19,11 @@ from urllib.parse import urlparse
 # Color personalizable (fondo, hero, elementos): hex #RRGGBB o '' = automático.
 RE_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
+# Diseño a medida de la plantilla personalizada (migración 118): clave corta en
+# minúsculas, números y guiones (ej. 'santa-fe'); '' = sin diseño. Se comparte
+# entre el PATCH del gestor y el conector MCP para validar igual en ambos.
+RE_PERSONALIZADO_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
 
 def _validar_color_texto(valor, campo: str) -> str | None:
     """

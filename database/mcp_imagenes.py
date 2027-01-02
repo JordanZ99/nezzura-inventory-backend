@@ -41,6 +41,7 @@ import re
 
 from database.actividad import registrar_actividad
 from database.catalogo_reglas import (
+    RE_PERSONALIZADO_ID,
     RELACIONES_IMAGEN,
     _validar_editorial_guia,
     _validar_editorial_sobre,
@@ -377,7 +378,9 @@ def config_catalogo(tenant_id: str) -> dict:
             "COALESCE(frase_hero, '') AS frase_hero, "
             "COALESCE(editorial_titulo_catalogo, '') AS editorial_titulo_catalogo, "
             "COALESCE(editorial_guia, '{}'::jsonb) AS editorial_guia, "
-            "COALESCE(editorial_sobre, '{}'::jsonb) AS editorial_sobre "
+            "COALESCE(editorial_sobre, '{}'::jsonb) AS editorial_sobre, "
+            "COALESCE(personalizado_id, '') AS personalizado_id, "
+            "COALESCE(carta_fotos, false) AS carta_fotos "
             "FROM catalogo_config WHERE tenant_id = %s LIMIT 1",
             (tenant_id,),
         )
@@ -410,6 +413,8 @@ def config_catalogo(tenant_id: str) -> dict:
             "editorial_titulo_catalogo": "",
             "editorial_guia": {},
             "editorial_sobre": {},
+            "personalizado_id": "",
+            "carta_fotos": False,
             "nota": "El negocio no configuró su catálogo todavía: usa fotos 1:1 (cuadradas).",
         }
 
@@ -445,6 +450,8 @@ def config_catalogo(tenant_id: str) -> dict:
         "editorial_titulo_catalogo": str(cfg.get("editorial_titulo_catalogo") or ""),
         "editorial_guia": cfg.get("editorial_guia") if isinstance(cfg.get("editorial_guia"), dict) else {},
         "editorial_sobre": cfg.get("editorial_sobre") if isinstance(cfg.get("editorial_sobre"), dict) else {},
+        "personalizado_id": str(cfg.get("personalizado_id") or ""),
+        "carta_fotos": bool(cfg.get("carta_fotos")),
         "nota": (
             "Genera o elige las fotos en esta proporción; adjuntar_imagen con "
             "encaje 'marco' ya rellena el borde hasta ella automáticamente."
@@ -460,11 +467,16 @@ _CAMPOS_CATALOGO = (
     "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
     "canasta_destino", "canasta_mensaje", "seccion_destacada", "mensaje_cierre",
     "frase_hero", "editorial_titulo_catalogo", "editorial_guia", "editorial_sobre",
+    "personalizado_id", "carta_fotos",
 )
-_TEMPLATES = ("grid-clasico", "grid-card", "menu", "menu-fotos", "editorial")
+_TEMPLATES = (
+    "grid-clasico", "grid-card", "menu", "menu-fotos", "editorial",
+    "carta", "vitrina", "bazar", "personalizado",
+)
 _BOOLS_CATALOGO = (
     "mostrar_precios", "mostrar_stock", "mostrar_categorias",
     "agrupar_por_categoria", "ocultar_agotados", "activo", "canasta_activada",
+    "carta_fotos",
 )
 
 
@@ -540,6 +552,16 @@ def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
             if err:
                 return None, err
             out[k] = v if v is not None else {}
+        elif k == "personalizado_id":
+            # Diseño a medida de la plantilla personalizada (migración 118):
+            # misma regla que el PATCH del gestor; '' = quitar el diseño.
+            s = str(v if v is not None else "").strip()
+            if s != "" and not RE_PERSONALIZADO_ID.match(s):
+                return None, (
+                    "personalizado_id inválido: usa minúsculas, números y guiones "
+                    "(máx. 64 caracteres, ej. 'santa-fe'), o vacío para quitar el diseño."
+                )
+            out[k] = s
     return out, None
 
 
