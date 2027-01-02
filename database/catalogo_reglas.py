@@ -62,6 +62,15 @@ CANASTA_DESTINOS = ("whatsapp", "instagram")
 # que usa catalogo_config.relacion_imagen y el frontend.
 RELACIONES_IMAGEN = ("1:1", "4:5", "4:3")
 
+# Estilos de portada de las plantillas full-page (migración 120). Coinciden
+# con frontend/src/lib/catalogo-portada.ts:
+#   auto       → portada de firma de la plantilla (default)
+#   topografia → curvas de nivel como fondo
+#   gradiente  → degradado del tema activo
+#   imagen     → foto del tenant (hero/banner) con velo
+#   compacta   → sin portada a pantalla completa
+PORTADA_ESTILOS = ("auto", "topografia", "gradiente", "imagen", "compacta")
+
 
 def _validar_url_cloudinary(valor: str, campo: str) -> str | None:
     """Acepta vacío o una URL https de res.cloudinary.com.

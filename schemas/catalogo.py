@@ -97,3 +97,10 @@ class ActualizarCatalogo(BaseModel):
     # Miniaturas en las plantillas tipo carta (migración 118): Carta y
     # personalizados que digitalizan una carta impresa con fotos.
     carta_fotos: Optional[bool] = None
+    # Fondo/tratamiento de la portada en las plantillas full-page (migración 120):
+    # 'auto' = portada de firma de la plantilla; 'topografia' | 'gradiente' |
+    # 'imagen' | 'compacta'. Whitelist en database/catalogo_reglas.py.
+    portada_estilo: Optional[str] = None
+    # Modo "Filas" (migración 121): cada sección como fila horizontal con
+    # flechas/swipe. Solo aplica a las plantillas full-page que lo soportan.
+    secciones_filas: Optional[bool] = None

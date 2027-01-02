@@ -31,6 +31,7 @@ import re
 from database.catalogo_reglas import (
     CANASTA_DESTINOS,
     FUENTES_CATALOGO,
+    PORTADA_ESTILOS,
     RE_HEX_COLOR,
     _validar_editorial_guia,
     _validar_editorial_sobre,
@@ -86,6 +87,8 @@ _CONFIG_BOOL = {
     "canasta_activada",
     # Miniaturas en plantillas tipo carta (mig 118)
     "carta_fotos",
+    # Modo "Filas" (mig 121): secciones como carrusel horizontal
+    "secciones_filas",
 }
 _CONFIG_BOOL_NULO = {"agrupar_por_categoria"}  # null = default del render
 _CONFIG_CLAVE = {"tema": 32, "template": 32, "hero_estilo": 32}
@@ -108,6 +111,8 @@ _CONFIG_ENUM = {
     "fuente": FUENTES_CATALOGO,
     "fondo_modo": ("cover", "repeat"),
     "canasta_destino": CANASTA_DESTINOS,
+    # Portada de las plantillas full-page (mig 120)
+    "portada_estilo": PORTADA_ESTILOS,
 }
 _CONFIG_ESPECIAL = {"relacion_imagen", "hero_layout", "editorial_guia", "editorial_sobre"}
 

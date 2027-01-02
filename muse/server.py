@@ -1965,7 +1965,10 @@ def proponer_catalogo(cambios: dict) -> dict:
     mostrar_categorias, agrupar_por_categoria, columnas_movil (1|2),
     ocultar_agotados, relacion_imagen ('1:1'|'4:5'|'4:3'), activo (publicar),
     canasta_activada, canasta_destino ('whatsapp'|'instagram'),
-    canasta_mensaje. Aplica con confirmar_catalogo."""
+    canasta_mensaje, portada_estilo ('auto'|'topografia'|'gradiente'|'imagen'|
+    'compacta': fondo de la portada en plantillas full-page), secciones_filas
+    (true = cada sección como fila horizontal con flechas/swipe), frase_hero.
+    Aplica con confirmar_catalogo."""
     permiso = _requiere_permiso("proponer_catalogo")
     if permiso:
         return permiso

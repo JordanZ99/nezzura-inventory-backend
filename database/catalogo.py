@@ -30,6 +30,7 @@ from database.helpers import _obtener_categorias_subquery
 from database.catalogo_reglas import (
     CANASTA_DESTINOS,
     FUENTES_CATALOGO,
+    PORTADA_ESTILOS,
     RE_PERSONALIZADO_ID,
     RELACIONES_IMAGEN,
     _validar_color_texto,
@@ -47,7 +48,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, cc.personalizado_id, cc.carta_fotos, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, cc.personalizado_id, cc.carta_fotos, cc.portada_estilo, cc.secciones_filas, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -351,6 +352,18 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         # Miniaturas en plantillas tipo carta (migración 118).
         asignaciones.append("carta_fotos = %s")
         valores.append(bool(campos["carta_fotos"]))
+    if campos.get("portada_estilo") is not None:
+        # Fondo de portada de las plantillas full-page (migración 120).
+        # Whitelist en la capa de dominio: el MCP y el snapshot entran por aquí.
+        estilo_portada = str(campos["portada_estilo"]).strip()
+        if estilo_portada not in PORTADA_ESTILOS:
+            return {"ok": False, "status": 422, "mensaje": "Estilo de portada no reconocido"}
+        asignaciones.append("portada_estilo = %s")
+        valores.append(estilo_portada)
+    if campos.get("secciones_filas") is not None:
+        # Modo "Filas" del catálogo público (migración 121).
+        asignaciones.append("secciones_filas = %s")
+        valores.append(bool(campos["secciones_filas"]))
 
     # Slug legible editable (migración 112): cambiar_slug valida disponibilidad,
     # guarda el anterior en el historial y actualiza la fila en su transacción.
@@ -449,7 +462,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, cc.personalizado_id, cc.carta_fotos, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, cc.personalizado_id, cc.carta_fotos, cc.portada_estilo, cc.secciones_filas, "
         "       t.logo, t.empresa, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
         "       t.controlar_inventario "
         "FROM catalogo_config cc "
@@ -800,6 +813,11 @@ def _config_publica(cfg: dict) -> dict:
         "personalizado_id": cfg.get("personalizado_id") or "",
         # Miniaturas en plantillas tipo carta (migración 118).
         "carta_fotos": bool(cfg.get("carta_fotos")),
+        # Portada de las plantillas full-page (migración 120): 'auto' = firma
+        # de la plantilla (cero cambio visual para catálogos existentes).
+        "portada_estilo": cfg.get("portada_estilo") if cfg.get("portada_estilo") in PORTADA_ESTILOS else "auto",
+        # Modo "Filas" (migración 121): secciones como carrusel horizontal.
+        "secciones_filas": bool(cfg.get("secciones_filas")),
     }
 
 

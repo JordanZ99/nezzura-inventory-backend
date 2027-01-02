@@ -41,6 +41,7 @@ import re
 
 from database.actividad import registrar_actividad
 from database.catalogo_reglas import (
+    PORTADA_ESTILOS,
     RE_PERSONALIZADO_ID,
     RELACIONES_IMAGEN,
     _validar_editorial_guia,
@@ -467,7 +468,7 @@ _CAMPOS_CATALOGO = (
     "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
     "canasta_destino", "canasta_mensaje", "seccion_destacada", "mensaje_cierre",
     "frase_hero", "editorial_titulo_catalogo", "editorial_guia", "editorial_sobre",
-    "personalizado_id", "carta_fotos",
+    "personalizado_id", "carta_fotos", "portada_estilo", "secciones_filas",
 )
 _TEMPLATES = (
     "grid-clasico", "grid-card", "menu", "menu-fotos", "editorial",
@@ -476,7 +477,7 @@ _TEMPLATES = (
 _BOOLS_CATALOGO = (
     "mostrar_precios", "mostrar_stock", "mostrar_categorias",
     "agrupar_por_categoria", "ocultar_agotados", "activo", "canasta_activada",
-    "carta_fotos",
+    "carta_fotos", "secciones_filas",
 )
 
 
@@ -512,6 +513,11 @@ def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
             if d not in ("whatsapp", "instagram"):
                 return None, "canasta_destino debe ser 'whatsapp' o 'instagram'."
             out[k] = d
+        elif k == "portada_estilo":
+            e = str(v or "").strip()
+            if e not in PORTADA_ESTILOS:
+                return None, "portada_estilo debe ser " + ", ".join(f"'{x}'" for x in PORTADA_ESTILOS) + "."
+            out[k] = e
         elif k in ("titulo", "subtitulo", "tema"):
             s = str(v if v is not None else "").strip()
             if len(s) > (120 if k == "titulo" else 200):
