@@ -33,6 +33,7 @@ from database.catalogo_reglas import (
     RELACIONES_IMAGEN,
     _validar_color_texto,
     _validar_editorial_guia,
+    _validar_editorial_sobre,
     _validar_hero_layout,
     _validar_url_cloudinary,
 )
@@ -45,7 +46,7 @@ _SELECT_CONFIG_GESTION = (
     "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
     "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
     "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, "
+    "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, "
     "       cc.created_at, "
     "       t.logo AS logo, "
     "       t.telefono, t.instagram, t.facebook, t.tiktok, t.maps "
@@ -124,6 +125,20 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             (tenant_id,),
         )
         imagenes_previas = fila_previa[0] if fila_previa else {}
+
+    # La imagen de `editorial_sobre` vive dentro del JSONB (mig 117), no en
+    # COLUMNAS_IMAGEN_CATALOGO. Se captura la URL anterior ANTES del UPDATE
+    # para poder liberar el asset viejo después de guardar; la guardia global
+    # de borrado decide si sigue en uso en otra columna/tabla o tenant.
+    imagen_sobre_previa = ""
+    if campos.get("editorial_sobre") is not None:
+        fila_sobre = query(
+            "SELECT editorial_sobre->>'imagen' AS imagen "
+            "FROM catalogo_config WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+        if fila_sobre:
+            imagen_sobre_previa = (fila_sobre[0].get("imagen") or "").strip()
 
     asignaciones = []
     valores = []
@@ -315,6 +330,13 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
             return {"ok": False, "status": 422, "mensaje": err}
         asignaciones.append("editorial_guia = %s::jsonb")
         valores.append(json.dumps(campos["editorial_guia"]))
+    if campos.get("editorial_sobre") is not None:
+        # Sección "Sobre el negocio" de la plantilla Editorial (migración 117).
+        err = _validar_editorial_sobre(campos["editorial_sobre"])
+        if err:
+            return {"ok": False, "status": 422, "mensaje": err}
+        asignaciones.append("editorial_sobre = %s::jsonb")
+        valores.append(json.dumps(campos["editorial_sobre"]))
 
     # Slug legible editable (migración 112): cambiar_slug valida disponibilidad,
     # guarda el anterior en el historial y actualiza la fila en su transacción.
@@ -355,6 +377,27 @@ def actualizar_config(campos: dict, tenant_id: str) -> dict:
         except Exception as e:
             print(f"No se pudo limpiar una imagen anterior del catálogo: {e}")
 
+    # Limpieza de la imagen previa de `editorial_sobre` (mig 117): va aparte
+    # porque la URL vive en el JSONB. Se hace tras el UPDATE y solo si cambió;
+    # borrar_imagen_cloudinary aplica su guardia global (si otra columna,
+    # tabla o tenant la usa, la conserva).
+    if campos.get("editorial_sobre") is not None:
+        sobre_nuevo = campos.get("editorial_sobre")
+        nueva_sobre = (
+            ((sobre_nuevo.get("imagen") or "").strip()
+             if isinstance(sobre_nuevo, dict) else "")
+        )
+        if (
+            imagen_sobre_previa
+            and imagen_sobre_previa != nueva_sobre
+            and "res.cloudinary.com" in imagen_sobre_previa
+        ):
+            try:
+                from database.imagenes import borrar_imagen_cloudinary
+                borrar_imagen_cloudinary(imagen_sobre_previa)
+            except Exception as e:
+                print(f"No se pudo limpiar la imagen anterior de editorial_sobre: {e}")
+
     respuesta = {"ok": True, "mensaje": "Configuración del catálogo actualizada"}
     if slug_resultado is not None:
         respuesta["slug"] = slug_resultado.get("slug")
@@ -392,7 +435,7 @@ def obtener_catalogo_publico(slug: str) -> dict:
         "       cc.banner_url, cc.banner_url_movil, cc.hero_estilo, cc.banner_texto_color, cc.banner_mostrar_texto, cc.banner_mostrar_logo, cc.banner_mostrar_redes, cc.anuncio_texto, "
         "       cc.fondo_url, cc.fondo_modo, cc.fondo_opacidad, cc.fondo_color, "
         "       cc.hero_url, cc.hero_url_movil, cc.hero_color, cc.hero_opacidad, cc.hero_layout, "
-        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, "
+        "       cc.canasta_activada, cc.canasta_destino, cc.canasta_mensaje, cc.seccion_destacada, cc.mensaje_cierre, cc.portada_logo_url, cc.frase_hero, cc.editorial_titulo_catalogo, cc.editorial_guia, cc.editorial_sobre, "
         "       t.logo, t.empresa, t.telefono, t.correo, t.instagram, t.facebook, t.tiktok, t.sitio_web, t.maps, t.giro, "
         "       t.controlar_inventario "
         "FROM catalogo_config cc "
@@ -738,6 +781,7 @@ def _config_publica(cfg: dict) -> dict:
         "frase_hero": cfg.get("frase_hero") or "",
         "editorial_titulo_catalogo": cfg.get("editorial_titulo_catalogo") or "",
         "editorial_guia": cfg.get("editorial_guia") if isinstance(cfg.get("editorial_guia"), dict) else {},
+        "editorial_sobre": cfg.get("editorial_sobre") if isinstance(cfg.get("editorial_sobre"), dict) else {},
     }
 
 

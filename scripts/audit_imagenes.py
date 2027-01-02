@@ -248,7 +248,8 @@ def _urls_referenciadas_en_bd() -> set:
     """URLs de Cloudinary referenciadas en cualquier tabla de la BD.
 
     Reutiliza la definición central (almacenamiento.urls_referenciadas) para
-    incluir también fondo_url, portada_logo_url y el JSONB de catalogo_publicado.
+    incluir también fondo_url, portada_logo_url, la imagen de editorial_sobre
+    (JSONB de catalogo_config, mig 117) y el JSONB de catalogo_publicado.
     """
     from database.almacenamiento import urls_referenciadas
     return urls_referenciadas(None)

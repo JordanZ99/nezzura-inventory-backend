@@ -40,7 +40,11 @@ import io
 import re
 
 from database.actividad import registrar_actividad
-from database.catalogo_reglas import RELACIONES_IMAGEN, _validar_editorial_guia
+from database.catalogo_reglas import (
+    RELACIONES_IMAGEN,
+    _validar_editorial_guia,
+    _validar_editorial_sobre,
+)
 from database.conexion import query
 from database.imagenes import (
     asignar_foto_principal,
@@ -372,7 +376,8 @@ def config_catalogo(tenant_id: str) -> dict:
             "COALESCE(mensaje_cierre, '') AS mensaje_cierre, "
             "COALESCE(frase_hero, '') AS frase_hero, "
             "COALESCE(editorial_titulo_catalogo, '') AS editorial_titulo_catalogo, "
-            "COALESCE(editorial_guia, '{}'::jsonb) AS editorial_guia "
+            "COALESCE(editorial_guia, '{}'::jsonb) AS editorial_guia, "
+            "COALESCE(editorial_sobre, '{}'::jsonb) AS editorial_sobre "
             "FROM catalogo_config WHERE tenant_id = %s LIMIT 1",
             (tenant_id,),
         )
@@ -404,6 +409,7 @@ def config_catalogo(tenant_id: str) -> dict:
             "frase_hero": "",
             "editorial_titulo_catalogo": "",
             "editorial_guia": {},
+            "editorial_sobre": {},
             "nota": "El negocio no configuró su catálogo todavía: usa fotos 1:1 (cuadradas).",
         }
 
@@ -438,6 +444,7 @@ def config_catalogo(tenant_id: str) -> dict:
         "frase_hero": str(cfg.get("frase_hero") or ""),
         "editorial_titulo_catalogo": str(cfg.get("editorial_titulo_catalogo") or ""),
         "editorial_guia": cfg.get("editorial_guia") if isinstance(cfg.get("editorial_guia"), dict) else {},
+        "editorial_sobre": cfg.get("editorial_sobre") if isinstance(cfg.get("editorial_sobre"), dict) else {},
         "nota": (
             "Genera o elige las fotos en esta proporción; adjuntar_imagen con "
             "encaje 'marco' ya rellena el borde hasta ella automáticamente."
@@ -452,7 +459,7 @@ _CAMPOS_CATALOGO = (
     "mostrar_categorias", "agrupar_por_categoria", "columnas_movil",
     "ocultar_agotados", "relacion_imagen", "activo", "canasta_activada",
     "canasta_destino", "canasta_mensaje", "seccion_destacada", "mensaje_cierre",
-    "frase_hero", "editorial_titulo_catalogo", "editorial_guia",
+    "frase_hero", "editorial_titulo_catalogo", "editorial_guia", "editorial_sobre",
 )
 _TEMPLATES = ("grid-clasico", "grid-card", "menu", "menu-fotos", "editorial")
 _BOOLS_CATALOGO = (
@@ -525,6 +532,11 @@ def _validar_cambios_catalogo(cambios) -> tuple[dict | None, str | None]:
             out[k] = s
         elif k == "editorial_guia":
             err = _validar_editorial_guia(v if v is not None else {})
+            if err:
+                return None, err
+            out[k] = v if v is not None else {}
+        elif k == "editorial_sobre":
+            err = _validar_editorial_sobre(v if v is not None else {})
             if err:
                 return None, err
             out[k] = v if v is not None else {}

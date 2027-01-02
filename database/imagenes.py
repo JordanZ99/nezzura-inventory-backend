@@ -623,11 +623,11 @@ def borrar_imagen_url(url: str, tenant_id: str) -> dict:
             "UNION SELECT 1 FROM tenants WHERE id=%s AND logo=%s "
             "UNION SELECT 1 FROM catalogo_config WHERE tenant_id=%s AND "
             "(banner_url=%s OR banner_url_movil=%s OR hero_url=%s OR hero_url_movil=%s "
-            "OR fondo_url=%s OR portada_logo_url=%s) "
+            "OR fondo_url=%s OR portada_logo_url=%s OR editorial_sobre->>'imagen'=%s) "
             "UNION SELECT 1 FROM storage_eventos WHERE url=%s AND tenant_id=%s "
             "LIMIT 1",
             (url, tenant_id, url, tenant_id, url, tenant_id,
-             tenant_id, url, tenant_id, url, url, url, url, url, url,
+             tenant_id, url, tenant_id, url, url, url, url, url, url, url,
              url, tenant_id)
         )
         if not fila:
@@ -1173,12 +1173,12 @@ def liberar_urls(urls: list, tenant_id: str) -> dict:
                 "UNION SELECT 1 FROM tenants WHERE id = %s AND logo = %s "
                 "UNION SELECT 1 FROM catalogo_config WHERE tenant_id = %s AND "
                 "(banner_url = %s OR banner_url_movil = %s OR hero_url = %s OR hero_url_movil = %s "
-                "OR fondo_url = %s OR portada_logo_url = %s) "
+                "OR fondo_url = %s OR portada_logo_url = %s OR editorial_sobre->>'imagen' = %s) "
                 "UNION SELECT 1 FROM storage_eventos WHERE url = %s AND tenant_id = %s "
                 "LIMIT 1",
                 (url, tenant_id, url, tenant_id, url, tenant_id,
                  tenant_id, url, tenant_id,
-                 url, url, url, url, url, url,
+                 url, url, url, url, url, url, url,
                  url, tenant_id),
             )
         except Exception as e:
@@ -1244,9 +1244,14 @@ def liberar_urls(urls: list, tenant_id: str) -> dict:
                 "hero_url         = CASE WHEN hero_url         = %s THEN '' ELSE hero_url END, "
                 "hero_url_movil   = CASE WHEN hero_url_movil   = %s THEN '' ELSE hero_url_movil END, "
                 "fondo_url        = CASE WHEN fondo_url        = %s THEN '' ELSE fondo_url END, "
-                "portada_logo_url = CASE WHEN portada_logo_url = %s THEN '' ELSE portada_logo_url END "
+                "portada_logo_url = CASE WHEN portada_logo_url = %s THEN '' ELSE portada_logo_url END, "
+                # La imagen de "Sobre el negocio" (mig 117) vive en el JSONB:
+                # se limpia solo la clave `imagen` y se conservan las demás.
+                "editorial_sobre  = CASE WHEN editorial_sobre->>'imagen' = %s "
+                "THEN jsonb_set(COALESCE(editorial_sobre, '{}'::jsonb), '{imagen}', '\"\"'::jsonb) "
+                "ELSE editorial_sobre END "
                 "WHERE tenant_id = %s",
-                (url, url, url, url, url, url, tenant_id),
+                (url, url, url, url, url, url, url, tenant_id),
             )
         except Exception as e:
             print(f"Error limpiando imágenes de marca del catálogo: {e}")

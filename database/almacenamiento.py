@@ -679,7 +679,10 @@ def listar_imagenes(tenant_id: str) -> dict:
             _agregar(fila["logo"], "Branding", "Logo del negocio", True)
         filas_cfg = query(
             "SELECT banner_url, banner_url_movil, hero_url, hero_url_movil, "
-            "       fondo_url, portada_logo_url "
+            "       fondo_url, portada_logo_url, "
+            # La imagen de la sección "Sobre el negocio" (mig 117) vive dentro
+            # del JSONB: el gestor de espacio también debe listarla.
+            "       editorial_sobre->>'imagen' AS editorial_sobre_imagen "
             "FROM catalogo_config WHERE tenant_id = %s",
             (tenant_id,),
         )
@@ -692,6 +695,7 @@ def listar_imagenes(tenant_id: str) -> dict:
                 ("hero_url_movil", "Hero móvil"),
                 ("fondo_url", "Imagen de fondo"),
                 ("portada_logo_url", "Logo de portada"),
+                ("editorial_sobre_imagen", "Imagen de 'Sobre el negocio'"),
             ):
                 _agregar(cfg.get(columna) or "", "Branding", etiqueta, True)
         # Catálogo publicado (Modo Local): URLs dentro del JSONB del snapshot.
@@ -788,10 +792,12 @@ def urls_referenciadas(tenant_id: str | None = None) -> set[str]:
     # ── Branding: todas las columnas de imagen de catalogo_config
     _colectar(
         "SELECT banner_url AS c1, banner_url_movil AS c2, hero_url AS c3, "
-        "       hero_url_movil AS c4, fondo_url AS c5, portada_logo_url AS c6 "
+        "       hero_url_movil AS c4, fondo_url AS c5, portada_logo_url AS c6, "
+        # Imagen de "Sobre el negocio" (mig 117): guardada dentro del JSONB.
+        "       editorial_sobre->>'imagen' AS c7 "
         "FROM catalogo_config" + (" WHERE tenant_id = %s" if tenant_id else ""),
         (tenant_id,) if tenant_id else (),
-        ("c1", "c2", "c3", "c4", "c5", "c6"),
+        ("c1", "c2", "c3", "c4", "c5", "c6", "c7"),
     )
     # ── Catálogo publicado (Modo Local): URLs dentro del JSONB
     for f in query(
@@ -863,9 +869,11 @@ def url_referenciada(url: str, tenant_id: str | None = None) -> bool:
             (
                 "SELECT 1 FROM catalogo_config WHERE ("
                 "banner_url = %s OR banner_url_movil = %s OR hero_url = %s OR hero_url_movil = %s "
-                "OR fondo_url = %s OR portada_logo_url = %s"
+                "OR fondo_url = %s OR portada_logo_url = %s "
+                # La imagen de "Sobre el negocio" (mig 117) vive en el JSONB.
+                "OR editorial_sobre->>'imagen' = %s"
                 ")" + filtro_tenant,
-                6,
+                7,
             ),
         ]
         params: list = []

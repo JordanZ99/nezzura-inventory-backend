@@ -215,3 +215,36 @@ def _validar_editorial_guia(guia) -> str | None:
             if not str(op.get("nombre") or "").strip():
                 return "cada opción del test necesita un nombre"
     return None
+
+
+def _validar_editorial_sobre(sobre) -> str | None:
+    """Valida la sección "Sobre el negocio" de la plantilla Editorial (migración 117).
+
+    Forma: { mostrar, titulo, texto, imagen } donde imagen es '' o una URL https
+    de Cloudinary. Se valida aquí (y no solo en el schema Pydantic) porque el
+    mismo JSONB entra por el PATCH del gestor, por el MCP y por el snapshot del
+    Modo Local: la última barrera no puede depender del camino de entrada.
+    Devuelve el mensaje de error, o None si es válido.
+    """
+    if not isinstance(sobre, dict):
+        return "editorial_sobre debe ser un objeto"
+    permitidas = {"mostrar", "titulo", "texto", "imagen"}
+    if not set(sobre.keys()).issubset(permitidas):
+        return "editorial_sobre contiene claves no permitidas"
+    if "mostrar" in sobre and not isinstance(sobre["mostrar"], bool):
+        return "editorial_sobre.mostrar debe ser booleano"
+    for campo, maximo in (("titulo", 80), ("texto", 1200)):
+        if campo in sobre:
+            valor = sobre[campo]
+            if not isinstance(valor, str) or len(valor.strip()) > maximo:
+                return f"editorial_sobre.{campo} debe ser texto de hasta {maximo} caracteres"
+    if "imagen" in sobre:
+        imagen = sobre["imagen"]
+        # Reutiliza la regla de Cloudinary: la URL se descarga en el respaldo
+        # ZIP y se sirve en el catálogo público (mismo riesgo de SSRF).
+        if not isinstance(imagen, str):
+            return "editorial_sobre.imagen debe ser texto"
+        err = _validar_url_cloudinary(imagen, "editorial_sobre.imagen")
+        if err:
+            return err
+    return None

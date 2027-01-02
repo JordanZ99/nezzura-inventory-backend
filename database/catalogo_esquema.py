@@ -33,6 +33,7 @@ from database.catalogo_reglas import (
     FUENTES_CATALOGO,
     RE_HEX_COLOR,
     _validar_editorial_guia,
+    _validar_editorial_sobre,
     _validar_hero_layout,
     _validar_url_cloudinary,
 )
@@ -104,7 +105,7 @@ _CONFIG_ENUM = {
     "fondo_modo": ("cover", "repeat"),
     "canasta_destino": CANASTA_DESTINOS,
 }
-_CONFIG_ESPECIAL = {"relacion_imagen", "hero_layout", "editorial_guia"}
+_CONFIG_ESPECIAL = {"relacion_imagen", "hero_layout", "editorial_guia", "editorial_sobre"}
 
 CAMPOS_CONFIG = frozenset(
     set(_CONFIG_TEXTO)
@@ -441,6 +442,13 @@ def _limpiar_config(data: dict, rev: _Revision) -> dict:
             rev.descartar("editorial_guia", error)
         else:
             limpio["editorial_guia"] = data["editorial_guia"]
+
+    if "editorial_sobre" in data:
+        error = _validar_editorial_sobre(data["editorial_sobre"])
+        if error:
+            rev.descartar("editorial_sobre", error)
+        else:
+            limpio["editorial_sobre"] = data["editorial_sobre"]
 
     if "contacto" in data:
         contacto = _limpiar_contacto(data["contacto"], rev)

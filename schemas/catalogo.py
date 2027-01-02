@@ -85,3 +85,5 @@ class ActualizarCatalogo(BaseModel):
     frase_hero: Optional[str] = Field(None, max_length=100)
     editorial_titulo_catalogo: Optional[str] = Field(None, max_length=60)
     editorial_guia: Optional[dict] = None
+    # Sección "Sobre el negocio" de la plantilla Editorial (migración 117).
+    editorial_sobre: Optional[dict] = None
