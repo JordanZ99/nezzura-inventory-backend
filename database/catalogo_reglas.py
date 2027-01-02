@@ -35,11 +35,19 @@ def _validar_color_texto(valor, campo: str) -> str | None:
     return None
 
 
-# Claves de fuente display del catálogo (migración 044). Coinciden con
-# frontend/src/lib/catalogo-fuentes.ts — claves nuevas = actualizar ambos lados.
+# Claves de tipografía del catálogo (migración 044 + direcciones 2026). Coinciden
+# con frontend/src/lib/catalogo-fuentes.ts — claves nuevas = actualizar ambos lados.
+#   - Claves legadas (serif, jost, fraunces…): fuente display única para shell,
+#     plantillas legadas y diseños personalizados.
+#   - "plantilla": pareja curada por defecto de la plantilla full-page activa.
+#   - "par-*": presets de pares tipográficos (display + cuerpo + mono) que
+#     sobreescriben la tipografía de Editorial, Vitrina, Carta y Bazar.
 FUENTES_CATALOGO = (
     "serif", "sistema", "playfair", "fraunces", "cormorant", "poppins", "quicksand",
     "oswald", "baloo2", "cinzel", "jost",
+    "plantilla",
+    "par-editorial", "par-clasica", "par-moderna", "par-impacto", "par-calida",
+    "par-romana", "par-condensada", "par-dulce", "par-playfair",
 )
 
 # Destinos del checkout de la canasta (migración 083). Coinciden con
