@@ -40,14 +40,18 @@ def _validar_color_texto(valor, campo: str) -> str | None:
 #   - Claves legadas (serif, jost, fraunces…): fuente display única para shell,
 #     plantillas legadas y diseños personalizados.
 #   - "plantilla": pareja curada por defecto de la plantilla full-page activa.
-#   - "par-*": presets de pares tipográficos (display + cuerpo + mono) que
-#     sobreescriben la tipografía de Editorial, Vitrina, Carta y Bazar.
+#   - editorial / vitrina / carta / comic: tipografías con nombre de plantilla,
+#     utilizables en cualquier plantilla full-page (migración 119).
+#   - par-*: presets extra de pares tipográficos (display + cuerpo + mono).
+#   - par-editorial / par-clasica / par-impacto: claves antiguas (mig 118),
+#     aceptadas como alias para snapshots locales o clientes sin actualizar.
 FUENTES_CATALOGO = (
     "serif", "sistema", "playfair", "fraunces", "cormorant", "poppins", "quicksand",
     "oswald", "baloo2", "cinzel", "jost",
     "plantilla",
-    "par-editorial", "par-clasica", "par-moderna", "par-impacto", "par-calida",
-    "par-romana", "par-condensada", "par-dulce", "par-playfair",
+    "editorial", "vitrina", "carta", "comic",
+    "par-moderna", "par-calida", "par-romana", "par-condensada", "par-dulce", "par-playfair",
+    "par-editorial", "par-clasica", "par-impacto",
 )
 
 # Destinos del checkout de la canasta (migración 083). Coinciden con

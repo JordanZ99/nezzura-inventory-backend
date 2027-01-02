@@ -471,7 +471,7 @@ _CAMPOS_CATALOGO = (
 )
 _TEMPLATES = (
     "grid-clasico", "grid-card", "menu", "menu-fotos", "editorial",
-    "carta", "vitrina", "bazar", "personalizado",
+    "carta", "vitrina", "comic", "personalizado",
 )
 _BOOLS_CATALOGO = (
     "mostrar_precios", "mostrar_stock", "mostrar_categorias",

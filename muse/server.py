@@ -1957,7 +1957,7 @@ def proponer_catalogo(cambios: dict) -> dict:
     """PRIMER paso para cambiar la CONFIGURACIÓN DEL CATÁLOGO/CARTA (roles
     Diseñador o Inventario): valida y guarda un borrador con el diff; NO
     cambia nada. Campos: template ('menu' = carta/menú, 'grid-clasico',
-    'grid-card', 'menu-fotos', 'editorial', 'carta', 'vitrina', 'bazar',
+    'grid-card', 'menu-fotos', 'editorial', 'carta', 'vitrina', 'comic',
     'personalizado'), personalizado_id (diseño a medida cuando
     template='personalizado', ej. 'santa-fe'; vacío = ninguno), carta_fotos
     (miniaturas en plantillas tipo carta), titulo, subtitulo, tema,
@@ -2046,7 +2046,7 @@ def adjuntar_imagen(
 def config_catalogo() -> dict:
     """Configuración del catálogo/carta (roles Diseñador o Inventario):
     relación de aspecto de las fotos ('1:1', '4:5' o '4:3'), color de fondo, tema,
-    título, template ('menu' = carta; también 'carta', 'vitrina', 'bazar'
+    título, template ('menu' = carta; también 'carta', 'vitrina', 'comic'
     'personalizado', etc.), personalizado_id (diseño a medida cuando
     template='personalizado'), carta_fotos (miniaturas en plantillas tipo
     carta), visibilidad de precios/stock/categorías,

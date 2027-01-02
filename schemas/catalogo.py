@@ -11,7 +11,7 @@ class TemplateEnum(str, Enum):
     editorial    = "editorial"
     carta        = "carta"
     vitrina      = "vitrina"
-    bazar        = "bazar"
+    comic        = "comic"
     personalizado = "personalizado"
 
 

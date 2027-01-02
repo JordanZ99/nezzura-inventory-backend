@@ -10,7 +10,7 @@
 #   - Activar/desactivar
 #   - Elegir tema prehecho (default, midnightBlack, strawberry, cozyYellow)
 #   - Elegir template (grid-clasico, grid-card, menu, menu-fotos, editorial,
-#     carta, vitrina, bazar, personalizado)
+#     carta, vitrina, comic, personalizado)
 #   - Editar título y subtítulo
 #   - Mostrar/ocultar precios, stock, categorías
 #   - Obtener su link y slug
